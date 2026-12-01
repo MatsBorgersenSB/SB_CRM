@@ -2,17 +2,22 @@
 
 import { formatDate, formatShortDate, formatTime } from "@/lib/regional-format-preference";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { COMPANY_SECTOR_PRESETS } from "@/lib/company-sectors";
+import { FilterTransparencyBar } from "@/components/ui/filter-transparency-bar";
 import { SmartAssistResolutionCard } from "@/components/smartassist/SmartAssistResolutionCard";
 import type { SmartAssistResolution } from "@/lib/smartassist/omniOrchestrator";
 import { cn } from "@/lib/cn";
+import type { Company } from "@/types/company";
+import type { FilterSummaryChip } from "@/types/workspace-filters";
 import {
   FLOATING_ACTIVITIES,
   SMART_ACTIVITY_TYPES,
   TIME_BOUND_ACTIVITIES,
   isAllDayActivityType,
   smartActivityLabel,
+  toSmartActivityType,
   type SmartActivityType,
 } from "@/types/activity";
 import {
@@ -48,16 +53,54 @@ function isBannerCalendarActivity(activity: CalendarActivity): boolean {
 const inputClass =
   "mt-1 w-full border border-border bg-white px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/40";
 
-export function ActivityCalendar() {
+export function ActivityCalendar({ companies = [] }: { companies?: Company[] } = {}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
   const [view, setView] = useState<CalendarView>("week");
   const [anchor, setAnchor] = useState(() => new Date());
   const [sector, setSector] = useState<CalendarSectorFilter>("all");
-  const [type, setType] = useState<SmartActivityType | "all">("all");
+  const [type, setType] = useState<SmartActivityType | "all">(() => {
+    const first = searchParams.get("type")?.split(",")[0]?.trim();
+    const mapped = toSmartActivityType(first);
+    return mapped || "all";
+  });
+  const [companyFilter, setCompanyFilter] = useState<string>(
+    () => searchParams.get("company") ?? "",
+  );
+  const [search, setSearch] = useState<string>(() => searchParams.get("q") ?? "");
+  const [showCompleted, setShowCompleted] = useState<boolean>(
+    () => searchParams.get("scope") === "all" || searchParams.get("scope") === "completed",
+  );
   const [activities, setActivities] = useState<CalendarActivity[]>([]);
   const [loadedRangeKey, setLoadedRangeKey] = useState<string>("");
   const [errorRangeKey, setErrorRangeKey] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<string[]>([]);
+
+  const syncCalendarParams = useCallback(
+    (patch: { type?: SmartActivityType | "all"; company?: string; q?: string }) => {
+      const next = new URLSearchParams(
+        typeof window !== "undefined" ? window.location.search : searchParams.toString(),
+      );
+      if (patch.type !== undefined) {
+        if (patch.type === "all") next.delete("type");
+        else next.set("type", smartActivityLabel(patch.type));
+      }
+      if (patch.company !== undefined) {
+        if (!patch.company) next.delete("company");
+        else next.set("company", patch.company);
+      }
+      if (patch.q !== undefined) {
+        if (!patch.q.trim()) next.delete("q");
+        else next.set("q", patch.q.trim());
+      }
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
 
   const range = useMemo(() => visibleRange(view, anchor), [view, anchor]);
   const rangeKey = `${range.start.toISOString()}|${range.end.toISOString()}`;
@@ -103,15 +146,132 @@ export function ActivityCalendar() {
     };
   }, [rangeKey, range.start, range.end]);
 
+  const companyOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const company of companies) {
+      map.set(company.CompanyID, company.Title);
+    }
+    for (const act of activities) {
+      if (act.company) {
+        const matched = companies.find(
+          (c) => c.Title.toLowerCase() === act.company!.name.toLowerCase(),
+        );
+        if (!matched) map.set(act.company.id, act.company.name);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [activities, companies]);
+
   const matchesFilters = useCallback(
     (activity: CalendarActivity) => {
-      if (activity.completedAt) return false;
+      if (!showCompleted && activity.completedAt) return false;
       if (type !== "all" && activity.type !== type) return false;
       if (sector !== "all" && activity.company?.sectorTag !== sector) return false;
+      if (companyFilter) {
+        const selectedCompany = companies.find(
+          (c) => c.CompanyID === companyFilter || c.Title === companyFilter,
+        );
+        const matchesId = activity.company?.id === companyFilter;
+        const matchesName =
+          selectedCompany &&
+          activity.company?.name.toLowerCase() === selectedCompany.Title.toLowerCase();
+        const matchesRaw =
+          activity.company?.name.toLowerCase() === companyFilter.toLowerCase();
+        if (!matchesId && !matchesName && !matchesRaw) return false;
+      }
+      const trimmed = search.trim().toLowerCase();
+      if (trimmed) {
+        const tokens = trimmed.split(/\s+/).filter(Boolean);
+        const haystack = [
+          activity.title,
+          smartActivityLabel(activity.type),
+          activity.company?.name,
+          activity.opportunity?.title,
+          activity.event?.location,
+          activity.event?.organizer,
+          ...(activity.event?.themes ?? []),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!tokens.every((token) => haystack.includes(token))) return false;
+      }
       return true;
     },
-    [sector, type],
+    [sector, type, companyFilter, companies, search, showCompleted],
   );
+
+  const visibleCount = useMemo(
+    () => activities.filter(matchesFilters).length,
+    [activities, matchesFilters],
+  );
+
+  const activeFilterChips = useMemo<FilterSummaryChip[]>(() => {
+    const chips: FilterSummaryChip[] = [];
+    if (!showCompleted) {
+      chips.push({
+        id: "status",
+        label: "Status",
+        value: "Open only",
+        onRemove: () => setShowCompleted(true),
+      });
+    }
+    if (type !== "all") {
+      chips.push({
+        id: "type",
+        label: "Type",
+        value: smartActivityLabel(type),
+        onRemove: () => {
+          setType("all");
+          syncCalendarParams({ type: "all" });
+        },
+      });
+    }
+    if (companyFilter) {
+      const label =
+        companyOptions.find((c) => c.value === companyFilter)?.label ?? companyFilter;
+      chips.push({
+        id: "company",
+        label: "Company",
+        value: label,
+        onRemove: () => {
+          setCompanyFilter("");
+          syncCalendarParams({ company: "" });
+        },
+      });
+    }
+    if (sector !== "all") {
+      chips.push({
+        id: "sector",
+        label: "Sector",
+        value: sector,
+        onRemove: () => setSector("all"),
+      });
+    }
+    if (search.trim()) {
+      chips.push({
+        id: "search",
+        label: "Search",
+        value: search.trim(),
+        onRemove: () => {
+          setSearch("");
+          syncCalendarParams({ q: "" });
+        },
+      });
+    }
+    return chips;
+  }, [showCompleted, type, companyFilter, companyOptions, sector, search, syncCalendarParams]);
+
+  const handleClearAllCalendarFilters = useCallback(() => {
+    setShowCompleted(true);
+    setType("all");
+    setCompanyFilter("");
+    setSector("all");
+    setSearch("");
+    syncCalendarParams({ type: "all", company: "", q: "" });
+  }, [syncCalendarParams]);
 
   const floatingWindow = useMemo(() => {
     if (view === "week") return visibleRange("week", anchor);
@@ -224,7 +384,61 @@ export function ActivityCalendar() {
             <p className="px-2 text-sm font-medium text-foreground">{periodLabel(view, anchor)}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="relative min-w-[12rem]">
+            <Search
+              className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              strokeWidth={1.75}
+            />
+            <input
+              type="search"
+              aria-label="Search calendar activities"
+              value={search}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearch(value);
+                syncCalendarParams({ q: value });
+              }}
+              placeholder="Search calendar…"
+              className="w-full border border-border bg-white py-1.5 pl-7 pr-7 text-xs text-foreground outline-none focus:border-primary/40"
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  syncCalendarParams({ q: "" });
+                }}
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" strokeWidth={2} />
+              </button>
+            ) : null}
+          </div>
+
+          {companyOptions.length > 0 ? (
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Company
+              <select
+                value={companyFilter}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setCompanyFilter(value);
+                  syncCalendarParams({ company: value });
+                }}
+                className={`${inputClass} max-w-[12rem]`}
+              >
+                <option value="">All</option>
+                {companyOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Sector
             <select
@@ -244,7 +458,11 @@ export function ActivityCalendar() {
             Type
             <select
               value={type}
-              onChange={(event) => setType(event.target.value as SmartActivityType | "all")}
+              onChange={(event) => {
+                const nextType = event.target.value as SmartActivityType | "all";
+                setType(nextType);
+                syncCalendarParams({ type: nextType });
+              }}
               className={inputClass}
             >
               <option value="all">All</option>
@@ -255,8 +473,26 @@ export function ActivityCalendar() {
               ))}
             </select>
           </label>
+          <label className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 border border-border bg-white px-2.5 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={showCompleted}
+              onChange={(event) => setShowCompleted(event.target.checked)}
+              className="size-3.5 accent-emerald-600"
+            />
+            Show completed
+          </label>
         </div>
       </div>
+
+      <FilterTransparencyBar
+        entityLabel="Activities in range"
+        filteredCount={visibleCount}
+        totalCount={activities.length}
+        activeFilters={activeFilterChips}
+        onClearAll={activeFilterChips.length > 0 ? handleClearAllCalendarFilters : undefined}
+        className="border border-border"
+      />
 
       <section aria-label="All-day and to-do">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

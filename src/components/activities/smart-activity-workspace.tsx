@@ -63,11 +63,13 @@ import { normalizeMultiFilter, normalizeSingleFilter } from "@/types/workspace-f
 
 const ACTIVITY_FILTER_KEYS = ["view", "type", "status", "company", "deal"] as const;
 
-/** Full workspace link that keeps the current company / deal scope. */
+/** Full workspace link that keeps the current company / deal / contact / project scope. */
 function fullWorkspaceHref(context?: ActivityWorkspaceContext): string {
   const params = new URLSearchParams();
   if (context?.dealId) params.set("deal", context.dealId);
   else if (context?.companyId) params.set("company", context.companyId);
+  if (context?.contactId) params.set("contact", context.contactId);
+  if (context?.projectId) params.set("project", context.projectId);
   const qs = params.toString();
   return qs ? `/activities?${qs}` : "/activities";
 }
@@ -79,6 +81,7 @@ type SmartActivityWorkspaceProps = {
   context?: ActivityWorkspaceContext;
   attentionItems?: AttentionItem[];
   variant?: "page" | "embedded";
+  pageDisplayMode?: "work" | "timeline";
   onActivitiesChange?: () => void;
   /** When false, hide Co-Pilot (parent already shows one attention surface). */
   showCopilot?: boolean;
@@ -108,6 +111,7 @@ export function SmartActivityWorkspace({
   context,
   attentionItems = [],
   variant = "embedded",
+  pageDisplayMode = "work",
   onActivitiesChange,
   showCopilot = true,
   showSuggestions = true,
@@ -495,6 +499,7 @@ export function SmartActivityWorkspace({
         assignableUsers={assignableUsers}
         onActivitiesChange={onActivitiesChange}
         syncedMail={syncedMail}
+        displayMode={pageDisplayMode}
       />
     );
   }

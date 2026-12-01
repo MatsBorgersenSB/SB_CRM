@@ -23,15 +23,30 @@ type ActivitiesShellProps = {
   syncedMail?: SyncedMailSummary;
 };
 
-type ActivitiesMode = "work" | "calendar";
+type ActivitiesMode = "work" | "timeline" | "calendar";
 
 const MODES: { id: ActivitiesMode; label: string; hint: string }[] = [
-  { id: "work", label: "Work", hint: "Meetings, calls, and tasks — what is planned, what is overdue, and what needs attention." },
-  { id: "calendar", label: "Calendar", hint: "Meetings, visits, and events by day." },
+  {
+    id: "work",
+    label: "Work",
+    hint: "Review, search, filter, sort, and group every activity across your organization.",
+  },
+  {
+    id: "timeline",
+    label: "Timeline",
+    hint: "Chronological relationship memory across all matching activities.",
+  },
+  {
+    id: "calendar",
+    label: "Calendar",
+    hint: "Meetings, visits, and events by day — synced with your active filters.",
+  },
 ];
 
 function readMode(value: string | null): ActivitiesMode {
-  return value === "calendar" ? "calendar" : "work";
+  if (value === "calendar") return "calendar";
+  if (value === "timeline") return "timeline";
+  return "work";
 }
 
 export function ActivitiesShell({
@@ -76,7 +91,7 @@ export function ActivitiesShell({
       </WorkspaceTopBar>
 
       {mode === "calendar" ? (
-        <ActivityCalendar />
+        <ActivityCalendar companies={companies} />
       ) : (
         <WorkspaceMain>
           <WorkspaceStack>
@@ -90,6 +105,7 @@ export function ActivitiesShell({
               assignableUsers={assignableUsers}
               syncedMail={syncedMail}
               variant="page"
+              pageDisplayMode={mode}
             />
           </WorkspaceStack>
         </WorkspaceMain>

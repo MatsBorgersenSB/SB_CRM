@@ -409,7 +409,7 @@ export function buildActivityIntelligentRows(
       return {
         ...focus,
         companyLabel: activity.Company?.Title ?? "—",
-        dealLabel: activity.Deal?.Title ?? "—",
+        dealLabel: resolveDealName(activity, pipelines) ?? "—",
         projectLabel: activity.ProjectName?.trim() || activity.ProjectId?.trim() || "—",
         statusLabel: activity.ActionStatus,
         isCompleted: activity.ActionStatus === "Completed",

@@ -68,16 +68,21 @@ function FilterDropdown({
   onChange: (value: string | string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [optionQuery, setOptionQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const empty = definition.emptyValue ?? (definition.mode === "multi" ? "" : "all");
   const active = isFilterActive(value, empty);
   const label = filterButtonLabel(definition, value);
+  const isSearchable = definition.searchable ?? definition.options.length >= 10;
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+        setOptionQuery("");
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
@@ -85,6 +90,12 @@ function FilterDropdown({
 
   const selectedMulti = new Set(normalizeMultiFilter(value));
   const selectedSingle = normalizeSingleFilter(value, empty);
+  const normalizedOptionQuery = optionQuery.trim().toLowerCase();
+  const visibleOptions = normalizedOptionQuery
+    ? definition.options.filter((opt) =>
+        opt.label.toLowerCase().includes(normalizedOptionQuery),
+      )
+    : definition.options;
 
   return (
     <div ref={rootRef} className="relative shrink-0">
@@ -93,7 +104,12 @@ function FilterDropdown({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listId}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          setOpen((current) => {
+            if (current) setOptionQuery("");
+            return !current;
+          });
+        }}
         className={`inline-flex h-8 items-center gap-1 border px-2.5 text-[12px] font-semibold transition-colors ${
           active
             ? "border-upcycle-orange/35 bg-upcycle-orange/[0.08] text-upcycle-orange"
@@ -108,57 +124,90 @@ function FilterDropdown({
         <div
           id={listId}
           role="listbox"
-          className="absolute left-0 top-full z-50 mt-1 max-h-64 min-w-[11rem] overflow-y-auto border border-carbon-blue/12 bg-white py-1 shadow-lg"
+          className="absolute left-0 top-full z-50 mt-1 flex max-h-72 min-w-[13rem] max-w-[18rem] flex-col border border-carbon-blue/12 bg-white shadow-lg"
         >
-          {definition.mode === "single" ? (
-            <>
-              <FilterOptionRow
-                label="All"
-                selected={!isFilterActive(selectedSingle, empty)}
-                onSelect={() => {
-                  onChange(empty);
-                  setOpen(false);
-                }}
-              />
-              {definition.options
-                .filter((opt) => opt.value !== empty)
-                .map((opt) => (
+          {isSearchable ? (
+            <div className="border-b border-carbon-blue/10 p-1.5">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-carbon-blue/45"
+                  strokeWidth={1.75}
+                />
+                <input
+                  type="search"
+                  autoFocus
+                  value={optionQuery}
+                  onChange={(e) => setOptionQuery(e.target.value)}
+                  placeholder={`Find ${definition.label.toLowerCase()}…`}
+                  aria-label={`Find ${definition.label}`}
+                  className="h-7 w-full border border-carbon-blue/12 bg-carbon-blue/[0.02] pl-6 pr-2 text-[12px] text-carbon-blue outline-none focus:border-upcycle-orange/40"
+                />
+              </div>
+            </div>
+          ) : null}
+          <div className="overflow-y-auto py-1">
+            {definition.mode === "single" ? (
+              <>
+                {!normalizedOptionQuery ? (
+                  <FilterOptionRow
+                    label="All"
+                    selected={!isFilterActive(selectedSingle, empty)}
+                    onSelect={() => {
+                      onChange(empty);
+                      setOpen(false);
+                      setOptionQuery("");
+                    }}
+                  />
+                ) : null}
+                {visibleOptions
+                  .filter((opt) => opt.value !== empty)
+                  .map((opt) => (
+                    <FilterOptionRow
+                      key={opt.value}
+                      label={opt.label}
+                      count={opt.count}
+                      selected={selectedSingle === opt.value}
+                      onSelect={() => {
+                        onChange(opt.value);
+                        setOpen(false);
+                        setOptionQuery("");
+                      }}
+                    />
+                  ))}
+                {visibleOptions.filter((opt) => opt.value !== empty).length === 0 ? (
+                  <p className="px-3 py-2 text-[11px] text-carbon-blue/50">No matches</p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {!normalizedOptionQuery ? (
+                  <FilterOptionRow
+                    label="Clear selection"
+                    selected={selectedMulti.size === 0}
+                    onSelect={() => onChange([])}
+                  />
+                ) : null}
+                {visibleOptions.map((opt) => (
                   <FilterOptionRow
                     key={opt.value}
                     label={opt.label}
                     count={opt.count}
-                    selected={selectedSingle === opt.value}
+                    selected={selectedMulti.has(opt.value)}
+                    mode="multi"
                     onSelect={() => {
-                      onChange(opt.value);
-                      setOpen(false);
+                      const next = new Set(selectedMulti);
+                      if (next.has(opt.value)) next.delete(opt.value);
+                      else next.add(opt.value);
+                      onChange(Array.from(next));
                     }}
                   />
                 ))}
-            </>
-          ) : (
-            <>
-              <FilterOptionRow
-                label="Clear selection"
-                selected={selectedMulti.size === 0}
-                onSelect={() => onChange([])}
-              />
-              {definition.options.map((opt) => (
-                <FilterOptionRow
-                  key={opt.value}
-                  label={opt.label}
-                  count={opt.count}
-                  selected={selectedMulti.has(opt.value)}
-                  mode="multi"
-                  onSelect={() => {
-                    const next = new Set(selectedMulti);
-                    if (next.has(opt.value)) next.delete(opt.value);
-                    else next.add(opt.value);
-                    onChange(Array.from(next));
-                  }}
-                />
-              ))}
-            </>
-          )}
+                {visibleOptions.length === 0 ? (
+                  <p className="px-3 py-2 text-[11px] text-carbon-blue/50">No matches</p>
+                ) : null}
+              </>
+            )}
+          </div>
         </div>
       ) : null}
     </div>

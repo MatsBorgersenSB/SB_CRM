@@ -22,6 +22,8 @@ export type FilterDefinition = {
   options: FilterOption[];
   /** Value treated as empty / all (default "all" or "") */
   emptyValue?: string;
+  /** Show an inline search input inside the dropdown (auto-enabled for 10+ options). */
+  searchable?: boolean;
 };
 
 export type WorkspaceFilterValues = Record<string, string | string[]>;
