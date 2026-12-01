@@ -2,7 +2,17 @@ import growthSeed from "@/data/growth-intelligence.json";
 import type { Activity } from "@/types/activity";
 import type { Company } from "@/types/company";
 import type { PipelineRow } from "@/types/pipeline";
-import { companyHasType, normalizeCompanyTypes } from "@/lib/company-classification";
+import {
+  companyHasType,
+  isOpportunityEligibleCompany,
+  normalizeCompanyTypes,
+} from "@/lib/company-classification";
+import {
+  computeMarketFactImpact,
+  resolveMarketFacts,
+  type MarketFactPortfolioImpact,
+  type ResolvedMarketFact,
+} from "@/lib/market-facts";
 import { isEventPast, isEventUpcoming } from "@/lib/growth-event-timing";
 import {
   buildGrowthOperatingLoop,
@@ -260,6 +270,7 @@ export type GrowthIntelligenceExtras = {
   growthDeals?: GrowthDealRecord[];
   correspondence?: GrowthCorrespondenceSnippet[];
   findingsByCompanyId?: Record<string, import("@/lib/source-findings").SourceFinding[]>;
+  marketFacts?: ResolvedMarketFact[];
 };
 
 export function buildGrowthIntelligence(
@@ -276,6 +287,44 @@ export function buildGrowthIntelligence(
       : event,
   );
   const dealSource = extras.growthDeals?.length ? extras.growthDeals : pipelines;
+  const marketFacts = extras.marketFacts ?? resolveMarketFacts({});
+  const marketFactDealInputs = openSalesDeals(dealSource).map((deal) => {
+    const company = companyForDeal(companies, deal);
+    const description =
+      "description" in deal && typeof deal.description === "string"
+        ? deal.description
+        : undefined;
+    return {
+      id: deal.id,
+      assetName: deal.assetName,
+      companyId: company?.CompanyID ?? null,
+      companyName: company?.Title ?? deal.ClientLookup ?? null,
+      stage: deal.status,
+      feedstock: deal.targetFeedstock ?? null,
+      industry: company?.Industry ?? null,
+      description,
+      isClosed: false,
+    };
+  });
+  const marketFactCompanyInputs = companies.map((company) => ({
+    id: company.CompanyID,
+    name: company.Title,
+    country: company.Country?.Title ?? null,
+    continent: company.continent ?? null,
+    industry: company.Industry ?? null,
+    sectors: company.Sectors ?? null,
+    isSellTo: isOpportunityEligibleCompany(company),
+  }));
+  const marketFactImpacts: Record<string, MarketFactPortfolioImpact> = {};
+  for (const fact of marketFacts) {
+    marketFactImpacts[fact.id] = computeMarketFactImpact(
+      fact,
+      marketFactDealInputs,
+      marketFactCompanyInputs,
+      deal360Href,
+    );
+  }
+
   const superSkills = buildGrowthSuperSkills({
     companies,
     pipelines: dealSource,
@@ -308,6 +357,8 @@ export function buildGrowthIntelligence(
     events,
     new Date(),
     superSkills,
+    marketFacts,
+    marketFactImpacts,
   );
   const liveDeals = buildLiveDeals(companies, dealSource, superSkills.offers);
   const attention = buildAttention(competitors, eventsRequiringPlanning, recommendations);
@@ -364,6 +415,8 @@ export function buildGrowthIntelligence(
     strategicInitiatives: seed.strategicInitiatives,
     marketIntelligence: liveMarketIntelligence,
     unverifiedMarketNotes,
+    marketFacts,
+    marketFactImpacts,
     superSkills,
     competitiveLandscape,
     metrics: {

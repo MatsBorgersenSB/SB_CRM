@@ -1,6 +1,7 @@
 import { buildM365MeetingBriefing } from "@/lib/m365";
 import { m365Error, m365Json } from "@/lib/m365/api-response";
 import { loadM365PaneContext } from "@/lib/m365/pane-context";
+import { readMarketFacts } from "@/lib/market-facts-data";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -18,7 +19,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    const { ctx, resolved } = await loadM365PaneContext({ email, emails, companyId });
+    const [{ ctx, resolved }, marketFacts] = await Promise.all([
+      loadM365PaneContext({ email, emails, companyId }),
+      readMarketFacts().catch(() => []),
+    ]);
 
     if (!resolved) {
       return m365Error("No matching account found for this context", 404);
@@ -28,6 +32,7 @@ export async function GET(request: Request) {
       buildM365MeetingBriefing(resolved.company, ctx, {
         contact: resolved.contact,
         counterpartyEmail: resolved.contact?.Email || email,
+        marketFacts,
       }),
     );
   } catch {

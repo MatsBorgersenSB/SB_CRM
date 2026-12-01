@@ -13,14 +13,21 @@ import type { M365DataContext } from "@/lib/m365/resolve-context";
 import type { Company } from "@/types/company";
 import type { Contact } from "@/types/contact";
 import { getContactDisplayName } from "@/types/contact";
-import type { M365MeetingBriefingPayload, M365OpportunityBlock, M365RiskBlock } from "@/types/m365";
+import type {
+  M365MarketContextBlock,
+  M365MeetingBriefingPayload,
+  M365OpportunityBlock,
+  M365RiskBlock,
+} from "@/types/m365";
 import { M365_BUDGETS, capItems } from "@/types/m365";
 import { company360Href } from "@/types/company-360";
 import { deal360Href } from "@/types/relationship-navigation";
+import { marketFactsForDeal, type ResolvedMarketFact } from "@/lib/market-facts";
 
 export type MeetingBriefingOptions = {
   contact?: Contact;
   counterpartyEmail?: string | null;
+  marketFacts?: ResolvedMarketFact[];
 };
 
 /**
@@ -135,6 +142,35 @@ export function buildM365MeetingBriefing(
 
   const primaryRisk = topRisks[0]?.label ?? "No urgent risks";
 
+  const marketContext: M365MarketContextBlock[] = options.marketFacts?.length
+    ? capItems(
+        marketFactsForDeal(options.marketFacts, {
+          country: company.Country?.Title ?? null,
+          continent: company.continent ?? null,
+          feedstock: pipelines
+            .map((p) => p.targetFeedstock)
+            .filter(Boolean)
+            .join(" "),
+          industry: company.Industry ?? null,
+          text: [
+            company.Title,
+            ...(company.Sectors ?? []),
+            ...pipelines.map((p) => p.assetName),
+          ].join(" "),
+        }).map((fact) => ({
+          id: fact.id,
+          title: fact.title,
+          placeLabel: fact.placeLabel,
+          offerLine: fact.offerLine,
+          qualificationQuestion: fact.qualificationQuestion,
+          windowLabel: fact.windowLabel,
+          source: fact.source,
+          href: `/growth/market-intelligence#fact-${encodeURIComponent(fact.id)}`,
+        })),
+        M365_BUDGETS.meetingBriefing.maxMarketContext,
+      )
+    : [];
+
   return {
     kind: "meeting-briefing",
     meta: buildM365Meta({
@@ -153,6 +189,7 @@ export function buildM365MeetingBriefing(
     openOpportunities: opportunities,
     topRisks,
     discussionTopics,
+    ...(marketContext.length > 0 ? { marketContext } : {}),
     nextBestAction,
     deepLink: company360Href(company.CompanyID),
   };

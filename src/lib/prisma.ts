@@ -79,6 +79,7 @@ function isClientCurrent(client: PrismaClient | undefined): client is PrismaClie
     "workflowRule",
     "workflowExecution",
     "marketFactDecision",
+    "marketFactRecord",
     "activity",
   ] as const;
   return required.every((key) => {

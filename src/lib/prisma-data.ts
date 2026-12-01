@@ -25,6 +25,8 @@ import { emptyAnalytics, type AnalyticsDb } from "@/lib/analytics-data";
 import { emptyInventory, type InventoryDb } from "@/lib/inventory-data";
 import { shouldFallbackToJsonPortfolio } from "@/lib/prisma-data-mode";
 import { isPrismaActivityStore, listActivities as readStoredActivities } from "@/lib/activity-store";
+import { readMarketFacts } from "@/lib/market-facts-data";
+import type { ResolvedMarketFact } from "@/lib/market-facts";
 import {
   readAnalytics as readJsonAnalytics,
   readCommercialPackages as readJsonCommercialPackages,
@@ -125,6 +127,7 @@ export type LiveGrowthContext = LivePortfolio & {
   growthDeals: GrowthDealRecord[];
   correspondence: GrowthCorrespondenceSnippet[];
   findingsByCompanyId: Record<string, import("@/lib/source-findings").SourceFinding[]>;
+  marketFacts: ResolvedMarketFact[];
 };
 
 export { shouldFallbackToJsonPortfolio } from "@/lib/prisma-data-mode";
@@ -289,9 +292,10 @@ function toGrowthDeal(
  * with understanding fields, recent opportunity mail, and live activities.
  */
 export async function readLiveGrowthContext(): Promise<LiveGrowthContext> {
-  const [portfolio, activities] = await Promise.all([
+  const [portfolio, activities, marketFacts] = await Promise.all([
     readLivePortfolio(),
     readLiveActivities().catch(() => [] as Activity[]),
+    readMarketFacts().catch(() => [] as ResolvedMarketFact[]),
   ]);
   const recentActivities = activities.slice(0, 200);
 
@@ -302,6 +306,7 @@ export async function readLiveGrowthContext(): Promise<LiveGrowthContext> {
       growthDeals: portfolio.pipelines,
       correspondence: [],
       findingsByCompanyId: {},
+      marketFacts,
     };
   }
 
@@ -368,6 +373,7 @@ export async function readLiveGrowthContext(): Promise<LiveGrowthContext> {
         sentAt: row.sentAt.toISOString(),
       })),
       findingsByCompanyId,
+      marketFacts,
     };
   } catch (error) {
     console.warn(
@@ -380,6 +386,7 @@ export async function readLiveGrowthContext(): Promise<LiveGrowthContext> {
       growthDeals: portfolio.pipelines,
       correspondence: [],
       findingsByCompanyId: {},
+      marketFacts,
     };
   }
 }

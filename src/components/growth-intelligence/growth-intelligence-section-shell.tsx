@@ -72,6 +72,7 @@ export function GrowthIntelligenceSectionShell({
             (row) => !row.opportunityId || scopedDealIds.has(row.opportunityId),
           ),
           findingsByCompanyId: extras.findingsByCompanyId,
+          marketFacts: extras.marketFacts,
         }
       : undefined;
     return buildGrowthIntelligence(scopedCompanies, scopedPipelines, scopedExtras);

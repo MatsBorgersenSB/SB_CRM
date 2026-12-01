@@ -127,6 +127,17 @@ export type M365RelationshipCardPayload = {
   contactDeepLink?: string;
 };
 
+export type M365MarketContextBlock = {
+  id: string;
+  title: string;
+  placeLabel: string;
+  offerLine: string;
+  qualificationQuestion?: string;
+  windowLabel?: string;
+  source: string;
+  href: string;
+};
+
 /** Outlook / Teams Meeting Briefing. */
 export type M365MeetingBriefingPayload = {
   kind: "meeting-briefing";
@@ -142,6 +153,8 @@ export type M365MeetingBriefingPayload = {
   openOpportunities: M365OpportunityBlock[];
   topRisks: M365RiskBlock[];
   discussionTopics: string[];
+  /** Confirmed regional/sector market facts relevant to this account — max 2. */
+  marketContext?: M365MarketContextBlock[];
   nextBestAction: M365ActionBlock;
   deepLink: string;
 };

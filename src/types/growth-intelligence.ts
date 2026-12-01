@@ -1,6 +1,10 @@
 import type { CompanyType } from "@/types/company-type";
 import type { CompetitiveLandscapeSummary } from "@/types/competitive-intelligence";
 import type { GrowthSuperSkills } from "@/types/growth-super-skills";
+import type {
+  MarketFactPortfolioImpact,
+  ResolvedMarketFact,
+} from "@/lib/market-facts";
 
 export const GROWTH_NORTH_STAR_OUTCOMES = [
   "Machinery sales",
@@ -277,6 +281,8 @@ export type GrowthIntelligenceSnapshot = {
   strategicInitiatives: GrowthStrategicInitiative[];
   marketIntelligence: GrowthMarketIntelligenceItem[];
   unverifiedMarketNotes: GrowthMarketIntelligenceItem[];
+  marketFacts: ResolvedMarketFact[];
+  marketFactImpacts: Record<string, MarketFactPortfolioImpact>;
   superSkills: GrowthSuperSkills;
   competitiveLandscape: CompetitiveLandscapeSummary;
   metrics: {

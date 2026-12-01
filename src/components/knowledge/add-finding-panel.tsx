@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useAuth } from "@/context/auth-context";
 import { AUTH_ROLE_HEADER } from "@/lib/api-auth";
 import { canUploadSmartDocs } from "@/lib/permissions";
@@ -43,11 +44,61 @@ export function AddFindingPanel({
   const canAdd = canUploadSmartDocs(user.role) || user.role === "admin";
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [promotedMap, setPromotedMap] = useState<Record<string, string>>({});
   const [collecting, setCollecting] = useState(false);
   const [readingDocs, setReadingDocs] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
+  const promoteToMarketFact = async (
+    finding: SourceFinding,
+    claim: SourceFindingClaim,
+  ) => {
+    setPromotingId(claim.id);
+    setError(null);
+    try {
+      const response = await fetch("/api/market-facts/inbox", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [AUTH_ROLE_HEADER]: user.role,
+        },
+        body: JSON.stringify({
+          title:
+            claim.statement.length > 90
+              ? `${claim.statement.slice(0, 87).trimEnd()}…`
+              : claim.statement,
+          placeId: "europe",
+          statement: claim.statement,
+          offerLine:
+            claim.impact?.trim() ||
+            `Observed on ${targetLabel} — confirm applicability before quoting broadly.`,
+          source: finding.title || `Finding on ${targetLabel}`,
+          sourceUrl: finding.url ?? null,
+          originKind: "finding",
+          originRefId: claim.id,
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        createdId?: string;
+        error?: string;
+      } | null;
+      if (!response.ok || !payload?.createdId) {
+        throw new Error(payload?.error || "Could not send to Market Intelligence inbox");
+      }
+      setPromotedMap((prev) => ({ ...prev, [claim.id]: payload.createdId! }));
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Could not send to Market Intelligence inbox",
+      );
+    } finally {
+      setPromotingId(null);
+    }
+  };
+
   const isCompetitor = mode === "competitor";
 
   const collectCompetitor = async () => {
@@ -374,11 +425,32 @@ export function AddFindingPanel({
                           Already on {targetLabel}
                         </p>
                       ) : claim.decision === "confirmed" ? (
-                        <p className="mt-1 text-[12px] font-semibold text-emerald-700">
-                          {isCompetitor
-                            ? "Confirmed as what we know"
-                            : `Confirmed on ${targetLabel}`}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-3">
+                          <p className="text-[12px] font-semibold text-emerald-700">
+                            {isCompetitor
+                              ? "Confirmed as what we know"
+                              : `Confirmed on ${targetLabel}`}
+                          </p>
+                          {promotedMap[claim.id] ? (
+                            <Link
+                              href={`/growth/market-intelligence#fact-${encodeURIComponent(promotedMap[claim.id])}`}
+                              className="text-[12px] font-semibold text-upcycle-orange hover:underline"
+                            >
+                              In Market Intelligence inbox
+                            </Link>
+                          ) : canAdd ? (
+                            <button
+                              type="button"
+                              disabled={promotingId === claim.id}
+                              onClick={() => void promoteToMarketFact(finding, claim)}
+                              className="text-[12px] font-medium text-carbon-blue/55 hover:text-upcycle-orange disabled:opacity-50"
+                            >
+                              {promotingId === claim.id
+                                ? "Sending…"
+                                : "Promote to market fact"}
+                            </button>
+                          ) : null}
+                        </div>
                       ) : canAdd ? (
                         <div className="mt-1.5 flex flex-wrap gap-2">
                           <button

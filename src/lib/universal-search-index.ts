@@ -26,6 +26,7 @@ import type { SearchIndexItem } from "@/types/universal-search";
 import type { StoredResearchReport } from "@/types/research-report";
 import type { SmartDocLibraryRecord } from "@/types/smartdoc-library";
 import type { TenderListItem } from "@/lib/tenders/types";
+import type { ResolvedMarketFact } from "@/lib/market-facts";
 import type { CompanyCorrespondenceEvidence } from "@/lib/company-correspondence";
 import { company360Href } from "@/types/company-360";
 import { smartDocHref } from "@/types/smartdoc";
@@ -615,6 +616,38 @@ function buildResearchReportItems(reports: StoredResearchReport[]): SearchIndexI
   );
 }
 
+function buildMarketFactItems(facts: ResolvedMarketFact[] = []): SearchIndexItem[] {
+  return facts
+    .filter((fact) => fact.decision === "confirmed")
+    .map((fact) =>
+      item({
+        id: `market-fact-${fact.id}`,
+        entityType: "document",
+        name: fact.title,
+        typeLabel: `Market fact · ${fact.placeLabel}`,
+        contextPreview: fact.windowLabel
+          ? `${fact.windowLabel} — ${fact.offerLine}`
+          : fact.offerLine,
+        lastActivityLabel: `Confirmed · ${fact.asOf}`,
+        lastActivityAt: fact.asOf,
+        href: `/growth/market-intelligence#fact-${encodeURIComponent(fact.id)}`,
+        keywords: [
+          fact.id,
+          fact.title,
+          fact.placeLabel,
+          fact.placeId,
+          ...fact.subjects,
+          ...(fact.dealTerms ?? []),
+          fact.statement,
+          fact.offerLine,
+          fact.qualificationQuestion ?? "",
+          fact.windowLabel ?? "",
+          fact.source,
+        ],
+      }),
+    );
+}
+
 export function buildUniversalSearchIndex(
   companies: Company[],
   pipelines: PipelineRow[],
@@ -626,6 +659,7 @@ export function buildUniversalSearchIndex(
     correspondenceByCompanyId?: Map<string, CompanyCorrespondenceEvidence>;
     smartDocs?: SmartDocLibraryRecord[];
     tenders?: TenderListItem[];
+    marketFacts?: ResolvedMarketFact[];
   },
 ): SearchIndexItem[] {
   const materials = inventory.ledger.map(ledgerToRawMaterial);
@@ -649,6 +683,7 @@ export function buildUniversalSearchIndex(
     ...buildNoteItems(activities),
     ...buildRawMaterialItems(materials),
     ...buildResearchReportItems(researchReports),
+    ...buildMarketFactItems(extras?.marketFacts),
   ];
 
   // Result ids are React keys — keep the first occurrence of any repeated id.

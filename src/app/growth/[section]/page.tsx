@@ -45,6 +45,7 @@ export default async function GrowthSectionPage({ params }: GrowthSectionPagePro
         growthDeals: context.growthDeals,
         correspondence: context.correspondence,
         findingsByCompanyId: context.findingsByCompanyId,
+        marketFacts: context.marketFacts,
       }}
     />
   );

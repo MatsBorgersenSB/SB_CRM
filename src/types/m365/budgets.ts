@@ -10,6 +10,7 @@ export const M365_BUDGETS = {
     maxRisks: 3,
     maxDiscussionTopics: 3,
     maxWhatChanged: 2,
+    maxMarketContext: 2,
   },
   dailyFocus: {
     sections: 4,

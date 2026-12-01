@@ -8,10 +8,11 @@ import {
   readLiveSmartDocsLibrary,
 } from "@/lib/prisma-data";
 import { listPendingTenders } from "@/lib/tenders/queries";
+import { readMarketFacts } from "@/lib/market-facts-data";
 
 /**
  * Global Search / Ask index — same live portfolio as Contacts / Company 360.
- * Includes SmartDocs, mail correspondence, and open tenders as knowledge.
+ * Includes SmartDocs, mail correspondence, open tenders, and confirmed market facts as knowledge.
  */
 export async function GET() {
   const [focus, inventory, researchReports] = await Promise.all([
@@ -20,12 +21,13 @@ export async function GET() {
     readLiveResearchReports(),
   ]);
 
-  const [correspondenceByCompanyId, smartDocs, tenders] = await Promise.all([
+  const [correspondenceByCompanyId, smartDocs, tenders, marketFacts] = await Promise.all([
     loadCorrespondenceEvidenceByCompanyId(focus.companies, { take: 100 }).catch(
       () => new Map(),
     ),
     readLiveSmartDocsLibrary().catch(() => []),
     listPendingTenders({ take: 20 }).catch(() => []),
+    readMarketFacts().catch(() => []),
   ]);
 
   const index = buildUniversalSearchIndex(
@@ -35,7 +37,7 @@ export async function GET() {
     inventory,
     focus.commercialPackages,
     researchReports,
-    { correspondenceByCompanyId, smartDocs, tenders },
+    { correspondenceByCompanyId, smartDocs, tenders, marketFacts },
   );
 
   return NextResponse.json({

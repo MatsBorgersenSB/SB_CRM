@@ -24,6 +24,8 @@ import { TENDER_SECTORS } from "@/lib/tenders/thermalFilter";
 import type { TenderListItem } from "@/lib/tenders/types";
 import type { Company } from "@/types/company";
 import type { FilterSummaryChip } from "@/types/workspace-filters";
+import { marketFactsForDeal, type ResolvedMarketFact } from "@/lib/market-facts";
+import Link from "next/link";
 
 type RadarView = "table" | "grid";
 type SectorFilter = "all" | (typeof TENDER_SECTORS)[number];
@@ -38,9 +40,11 @@ function matchesTech(tender: TenderListItem, tech: TechFilter): boolean {
 export function ProspectingRadarWorkspace({
   tenders,
   companies,
+  marketFacts = [],
 }: {
   tenders: TenderListItem[];
   companies: Company[];
+  marketFacts?: ResolvedMarketFact[];
 }) {
   const router = useRouter();
   const { user } = useAuth();
@@ -258,6 +262,7 @@ export function ProspectingRadarWorkspace({
                               ? ` · ${formatTenderBudget(tender.estimatedBudget)}`
                               : ""}
                           </p>
+                          <TenderMarketFactsLine tender={tender} marketFacts={marketFacts} />
                         </td>
                         <td className="px-5 py-3.5 align-top text-sm leading-relaxed text-muted-foreground">
                           {tender.authorityName}
@@ -310,6 +315,7 @@ export function ProspectingRadarWorkspace({
                     <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">
                       {tender.summary}
                     </p>
+                    <TenderMarketFactsLine tender={tender} marketFacts={marketFacts} />
                     <div className="mt-auto flex flex-col gap-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <DeadlineBadge daysLeft={tender.daysLeft} />
@@ -363,6 +369,38 @@ function TenderActions({
         <X className="size-3.5" strokeWidth={2} />
         Dismiss
       </Button>
+    </div>
+  );
+}
+
+function TenderMarketFactsLine({
+  tender,
+  marketFacts,
+}: {
+  tender: TenderListItem;
+  marketFacts: ResolvedMarketFact[];
+}) {
+  if (marketFacts.length === 0) return null;
+  const matched = marketFactsForDeal(marketFacts, {
+    country: tender.country,
+    industry: tender.sectorTag,
+    text: `${tender.title} ${tender.summary}`,
+  }).slice(0, 2);
+  if (matched.length === 0) return null;
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {matched.map((fact) => (
+        <Link
+          key={fact.id}
+          href={`/growth/market-intelligence#fact-${encodeURIComponent(fact.id)}`}
+          className="inline-flex items-center gap-1 rounded border border-upcycle-orange/25 bg-upcycle-orange/[0.06] px-2 py-0.5 text-[11px] font-medium text-carbon-blue hover:border-upcycle-orange hover:text-upcycle-orange"
+          title={fact.offerLine}
+        >
+          <span className="font-semibold text-upcycle-orange">{fact.placeLabel}:</span>
+          <span>{fact.title}</span>
+        </Link>
+      ))}
     </div>
   );
 }

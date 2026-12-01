@@ -1080,3 +1080,33 @@ model MarketFactDecision {
 
   @@map("market_fact_decisions")
 }
+
+model MarketFactRecord {
+  id                    String    @id
+  title                 String
+  placeId               String
+  placeLabel            String
+  subjects              String[]  @default([])
+  dealTerms             String[]  @default([])
+  statement             String
+  offerLine             String
+  qualificationQuestion String?
+  offerImplication      String?
+  deadlineDate          String?
+  windowLabel           String?
+  asOf                  String
+  source                String
+  sourceUrl             String?
+  originKind            String    @default("manual")
+  originRefId           String?
+  decision              String?
+  decidedBy             String?
+  decidedAt             DateTime?
+  createdBy             String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([placeId, decision])
+  @@index([originKind, originRefId])
+  @@map("market_fact_records")
+}

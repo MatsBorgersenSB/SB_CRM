@@ -23,6 +23,7 @@ export default async function GrowthDashboardPage() {
           growthDeals: context.growthDeals,
           correspondence: context.correspondence,
           findingsByCompanyId: context.findingsByCompanyId,
+          marketFacts: context.marketFacts,
         }}
       />
       <GrowthIntelligenceWorkspace data={growthFs010} />

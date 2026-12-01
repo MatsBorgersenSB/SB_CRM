@@ -1,4 +1,6 @@
 import { inngest } from "./client";
+import { AUTHORITATIVE_MARKET_SOURCES } from "@/lib/market-watchers/sources";
+import { pullSingleAuthoritativeMarketSource } from "@/lib/market-watchers/pull";
 
 /**
  * Starter durable function. Side-effect free (no DB / M365 calls) so it is safe
@@ -32,4 +34,39 @@ export const crmBackgroundHealthcheck = inngest.createFunction(
   },
 );
 
-export const functions = [crmBackgroundHealthcheck];
+/**
+ * Weekly authoritative market watcher (Mondays 06:15 UTC) — also triggerable
+ * manually via event `crm/market-watch.requested`. Each official source runs
+ * in its own retryable step; detected updates land in the Market Fact Inbox
+ * (never auto-confirmed) and deduplicate via content fingerprint.
+ */
+export const marketWatchWeekly = inngest.createFunction(
+  {
+    id: "crm-market-watch-weekly",
+    triggers: [
+      { cron: "15 6 * * 1" },
+      { event: "crm/market-watch.requested" },
+    ],
+  },
+  async ({ step }) => {
+    const outcomes = [];
+    for (const source of AUTHORITATIVE_MARKET_SOURCES) {
+      const outcome = await step.run(`watch-${source.id}`, () =>
+        pullSingleAuthoritativeMarketSource(source),
+      );
+      outcomes.push(outcome);
+    }
+
+    return {
+      ok: true,
+      checked: outcomes.length,
+      created: outcomes.filter((o) => o.status === "created").length,
+      unchanged: outcomes.filter((o) => o.status === "unchanged").length,
+      irrelevant: outcomes.filter((o) => o.status === "irrelevant").length,
+      errors: outcomes.filter((o) => o.status === "error").length,
+      outcomes,
+    };
+  },
+);
+
+export const functions = [crmBackgroundHealthcheck, marketWatchWeekly];

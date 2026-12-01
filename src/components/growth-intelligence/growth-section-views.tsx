@@ -334,7 +334,10 @@ export function GrowthMarketIntelligenceView({ snapshot }: { snapshot: GrowthInt
 
   return (
     <WorkspaceStack>
-      <MarketFactsPanel />
+      <MarketFactsPanel
+        initialFacts={snapshot.marketFacts}
+        impactByFactId={snapshot.marketFactImpacts}
+      />
       {cards.length === 0 ? (
         <p className="dashboard-card px-4 py-6 text-[13px] text-carbon-blue/50">
           No live market evidence yet. Unknown stays unknown — we will not invent regulation or competitor news.

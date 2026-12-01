@@ -15,6 +15,12 @@ import type {
   GrowthOperatingLoop,
 } from "@/types/growth-intelligence";
 import { offerLabel, type GrowthSuperSkills } from "@/types/growth-super-skills";
+import {
+  daysUntilMarketFactDeadline,
+  isMarketFactWindowActive,
+  type MarketFactPortfolioImpact,
+  type ResolvedMarketFact,
+} from "@/lib/market-facts";
 
 const OPEN_SALES_STATUSES = new Set([
   "Prospecting",
@@ -295,6 +301,8 @@ export function buildGrowthOperatingLoop(
   events: GrowthEvent[],
   now: Date = new Date(),
   skills?: GrowthSuperSkills,
+  marketFacts?: ResolvedMarketFact[],
+  marketFactImpacts?: Record<string, MarketFactPortfolioImpact>,
 ): GrowthOperatingLoop {
   const thisWeek: GrowthOperatingAction[] = [];
   const thisQuarter: GrowthOperatingAction[] = [];
@@ -303,6 +311,45 @@ export function buildGrowthOperatingLoop(
 
   if (skills) {
     applySuperSkillsToLoop(thisWeek, thisQuarter, watch, skills);
+  }
+
+  if (marketFacts?.length && marketFactImpacts) {
+    for (const fact of marketFacts) {
+      if (fact.decision !== "confirmed") continue;
+      if (!isMarketFactWindowActive(fact, now, 180)) continue;
+      const impact = marketFactImpacts[fact.id];
+      if (!impact || (impact.deals.length === 0 && impact.sellToCompanyCount === 0)) {
+        continue;
+      }
+      const daysLeft = daysUntilMarketFactDeadline(fact, now);
+      const urgent = daysLeft !== null && daysLeft <= 120 && impact.deals.length > 0;
+      const sampleDeals = impact.deals.slice(0, 3).map((deal) => deal.name);
+      const targetSummary =
+        impact.deals.length > 0
+          ? `${impact.deals.length} live deal${impact.deals.length === 1 ? "" : "s"} (${sampleDeals.join(", ")}${impact.deals.length > 3 ? "…" : ""})`
+          : `${impact.sellToCompanyCount} sell-to account${impact.sellToCompanyCount === 1 ? "" : "s"} (${impact.sellToCompanyNames.slice(0, 3).join(", ")})`;
+
+      const action: GrowthOperatingAction = {
+        id: `market-window-${fact.id}`,
+        horizon: urgent ? "this_week" : "this_quarter",
+        title: `${fact.title}${fact.windowLabel ? ` — ${fact.windowLabel}` : ""}`,
+        why: `Affects ${targetSummary}. ${fact.offerLine}`,
+        next:
+          fact.qualificationQuestion ??
+          "Qualify affected live deals against this market window.",
+        impact: `${fact.placeLabel} confirmed market window (${fact.source}).`,
+        href: impact.deals[0]?.href ?? `/growth/market-intelligence#fact-${encodeURIComponent(fact.id)}`,
+        evidence: "observed",
+        dealName: impact.deals[0]?.name,
+        companyName: impact.deals[0]?.companyName ?? impact.sellToCompanyNames[0],
+      };
+
+      if (urgent) {
+        pushUnique(thisWeek, action, 4);
+      } else {
+        pushUnique(thisQuarter, action, 4);
+      }
+    }
   }
 
   const deals = openSalesDeals(pipelines);

@@ -118,6 +118,7 @@ export function MeetingBriefing({
         toEmail: payload.counterpartyEmail.trim(),
         subject: replyDraft.subject,
         bodyHtml: replyDraft.bodyHtml,
+        opportunityId: primaryOpp?.id,
       });
     } catch (error) {
       setReplyError(error instanceof Error ? error.message : "Could not open Outlook draft");
@@ -350,6 +351,42 @@ export function MeetingBriefing({
             <p className="mt-2 text-[13px] text-carbon-blue/65">No discussion topics suggested.</p>
           )}
         </section>
+
+        {payload.marketContext && payload.marketContext.length > 0 ? (
+          <section aria-label="Confirmed Market Context">
+            <BlockLabel>Confirmed market context</BlockLabel>
+            <ul className="mt-2 space-y-2">
+              {payload.marketContext.map((fact) => (
+                <li key={fact.id} className="border border-carbon-blue/10 bg-carbon-blue/[0.02] px-3 py-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <SmartCrmLink
+                      href={fact.href}
+                      label={fact.title}
+                      outlookHost={outlookHost}
+                      className="text-[12px] font-semibold text-carbon-blue hover:text-upcycle-orange"
+                    />
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue/55">
+                      {fact.placeLabel}
+                    </span>
+                  </div>
+                  {fact.windowLabel ? (
+                    <p className="mt-0.5 text-[11px] font-semibold text-upcycle-orange">
+                      {fact.windowLabel}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 text-[12px] leading-snug text-carbon-blue/75">
+                    {fact.offerLine}
+                  </p>
+                  {fact.qualificationQuestion ? (
+                    <p className="mt-1 text-[11px] leading-snug text-carbon-blue/60">
+                      Ask: {fact.qualificationQuestion}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </article>
   );
