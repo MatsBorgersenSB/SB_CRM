@@ -13,6 +13,7 @@ import {
   newestMessageInList,
   useMailSmartFilters,
 } from "@/components/emails/mail-smart-filters";
+import { EMAILS_REFRESH_EVENT } from "@/lib/mail-creation-helpers";
 import { projectEmailsHref } from "@/types/relationship-navigation";
 
 type ContactEmailMessage = {
@@ -281,6 +282,14 @@ export function ContactRecentOutlook({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- load initial threads on mount
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      void load();
+    };
+    window.addEventListener(EMAILS_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(EMAILS_REFRESH_EVENT, onRefresh);
   }, [load]);
 
   const onLatestMailAtRef = useRef(onLatestMailAt);
@@ -701,6 +710,7 @@ export function ContactRecentOutlook({
                       contactId={contactId}
                       contactName={contactName ?? null}
                       contactPhone={contactPhone ?? null}
+                      conversationId={thread.conversationId}
                       opportunityId={dealId || undefined}
                       projectId={projectId || undefined}
                       role={role}

@@ -440,18 +440,36 @@ function MoreFiltersPopover({
   priorities,
   outcomes,
   flags,
+  dealId,
+  contactId,
+  projectId,
+  dealOptions,
+  contactOptions,
+  projectOptions,
   onPatch,
 }: {
   priorities: ActivityPriority[];
   outcomes: Exclude<ActionOutcome, "">[];
   flags: ActivityFlagFilter[];
+  dealId: string;
+  contactId: string;
+  projectId: string;
+  dealOptions: Option[];
+  contactOptions: Option[];
+  projectOptions: Option[];
   onPatch: (patch: Partial<ActivityQueryState>) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useClickOutside(rootRef, open, () => setOpen(false));
 
-  const count = priorities.length + outcomes.length + flags.length;
+  const count =
+    priorities.length +
+    outcomes.length +
+    flags.length +
+    (dealId ? 1 : 0) +
+    (contactId ? 1 : 0) +
+    (projectId ? 1 : 0);
 
   const toggle = <T extends string>(list: T[], item: T): T[] =>
     list.includes(item) ? list.filter((v) => v !== item) : [...list, item];
@@ -469,12 +487,71 @@ function MoreFiltersPopover({
         }`}
       >
         <SlidersHorizontal className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} />
-        <span>{count > 0 ? `More (${count})` : "More"}</span>
+        <span>{count > 0 ? `Filters (${count})` : "More filters"}</span>
         <ChevronDown className="size-3 shrink-0 opacity-60" strokeWidth={2} />
       </button>
 
       {open ? (
-        <div className="absolute right-0 top-full z-50 mt-1 w-72 border border-carbon-blue/12 bg-white p-3 shadow-lg">
+        <div className="absolute right-0 top-full z-50 mt-1 max-h-[75vh] w-72 overflow-y-auto border border-carbon-blue/12 bg-white p-3 shadow-lg">
+          {dealOptions.length > 0 || contactOptions.length > 0 || projectOptions.length > 0 ? (
+            <div className="mb-3 space-y-2 border-b border-carbon-blue/10 pb-3">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-carbon-blue/55">
+                Linked records
+              </p>
+              {contactOptions.length > 0 ? (
+                <label className="block text-[11px] text-carbon-blue/65">
+                  Contact
+                  <select
+                    value={contactId}
+                    onChange={(e) => onPatch({ contactId: e.target.value })}
+                    className="mt-0.5 h-7 w-full border border-carbon-blue/15 bg-white px-2 text-[12px] text-carbon-blue outline-none focus:border-upcycle-orange/40"
+                  >
+                    <option value="">All contacts</option>
+                    {contactOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {dealOptions.length > 0 ? (
+                <label className="block text-[11px] text-carbon-blue/65">
+                  Opportunity
+                  <select
+                    value={dealId}
+                    onChange={(e) => onPatch({ dealId: e.target.value })}
+                    className="mt-0.5 h-7 w-full border border-carbon-blue/15 bg-white px-2 text-[12px] text-carbon-blue outline-none focus:border-upcycle-orange/40"
+                  >
+                    <option value="">All opportunities</option>
+                    {dealOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {projectOptions.length > 0 ? (
+                <label className="block text-[11px] text-carbon-blue/65">
+                  Project
+                  <select
+                    value={projectId}
+                    onChange={(e) => onPatch({ projectId: e.target.value })}
+                    className="mt-0.5 h-7 w-full border border-carbon-blue/15 bg-white px-2 text-[12px] text-carbon-blue outline-none focus:border-upcycle-orange/40"
+                  >
+                    <option value="">All projects</option>
+                    {projectOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-carbon-blue/55">
               Priority
@@ -561,7 +638,16 @@ function MoreFiltersPopover({
           {count > 0 ? (
             <button
               type="button"
-              onClick={() => onPatch({ priorities: [], outcomes: [], flags: [] })}
+              onClick={() =>
+                onPatch({
+                  priorities: [],
+                  outcomes: [],
+                  flags: [],
+                  dealId: "",
+                  contactId: "",
+                  projectId: "",
+                })
+              }
               className="mt-3 text-[11px] font-semibold text-upcycle-orange hover:underline"
             >
               Clear extra filters
@@ -937,39 +1023,6 @@ export function ActivityReviewToolbar({
           onClear={() => onPatch({ companyId: "" })}
         />
 
-        {dealOptions.length > 0 ? (
-          <SearchableFacetMenu
-            label="Opportunity"
-            mode="single"
-            options={dealOptions}
-            selectedSingle={state.dealId}
-            onSelectSingle={(value) => onPatch({ dealId: value })}
-            onClear={() => onPatch({ dealId: "" })}
-          />
-        ) : null}
-
-        {contactOptions.length > 0 ? (
-          <SearchableFacetMenu
-            label="Contact"
-            mode="single"
-            options={contactOptions}
-            selectedSingle={state.contactId}
-            onSelectSingle={(value) => onPatch({ contactId: value })}
-            onClear={() => onPatch({ contactId: "" })}
-          />
-        ) : null}
-
-        {projectOptions.length > 0 ? (
-          <SearchableFacetMenu
-            label="Project"
-            mode="single"
-            options={projectOptions}
-            selectedSingle={state.projectId}
-            onSelectSingle={(value) => onPatch({ projectId: value })}
-            onClear={() => onPatch({ projectId: "" })}
-          />
-        ) : null}
-
         <DateRangePopover
           dateField={state.dateField}
           datePreset={state.datePreset}
@@ -982,6 +1035,12 @@ export function ActivityReviewToolbar({
           priorities={state.priorities}
           outcomes={state.outcomes}
           flags={state.flags}
+          dealId={state.dealId}
+          contactId={state.contactId}
+          projectId={state.projectId}
+          dealOptions={dealOptions}
+          contactOptions={contactOptions}
+          projectOptions={projectOptions}
           onPatch={onPatch}
         />
       </div>

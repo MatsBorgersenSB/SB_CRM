@@ -25,6 +25,7 @@ import {
   matchingOpportunityForTopic,
   type MailOpportunityDraft,
 } from "@/lib/mail-opportunity-draft";
+import { EMAILS_REFRESH_EVENT } from "@/lib/mail-creation-helpers";
 import type { PipelineRow } from "@/types/pipeline";
 import { contact360Href, deal360Href, project360Href } from "@/types/relationship-navigation";
 
@@ -161,6 +162,14 @@ export function CompanyRecentOutlook({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- load initial threads on mount/reloadToken
     void load();
   }, [load, reloadToken]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      void load();
+    };
+    window.addEventListener(EMAILS_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(EMAILS_REFRESH_EVENT, onRefresh);
+  }, [load]);
 
   const attachMail = async (conversationId: string, opportunityId: string) => {
     setLinkingId(conversationId);
@@ -495,8 +504,14 @@ function MailThreadActions({
         toEmail={toEmail}
         subject={subject}
         bodyPreview={bodyPreview}
+        contactId={contactId ?? message.contactId}
         contactName={contactName}
         contactPhone={contactPhone}
+        conversationId={message.conversationId}
+        opportunityId={message.opportunityId ?? undefined}
+        opportunityName={message.opportunityName ?? null}
+        projectId={message.projectId ?? undefined}
+        projectName={message.projectName ?? null}
         role={role}
         trailing={
           draft ? (

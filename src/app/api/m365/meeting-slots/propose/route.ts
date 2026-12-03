@@ -6,6 +6,10 @@ import {
   outlookDraftComposeHref,
 } from "@/lib/m365-client";
 import {
+  logCreatedMailRecord,
+  resolveCreatedMailAssociations,
+} from "@/lib/mail-creation-log";
+import {
   buildSlotProposalEmailHtml,
   createTentativeHoldEvent,
   formatSlotLabelCet,
@@ -122,18 +126,40 @@ export async function POST(request: Request) {
     const primaryRecipient =
       body.toEmail?.trim() || attendeeEmails[0] || "";
 
+    const mailSubject = `Meeting times: ${subject}`;
+    const dealRef = body.activityInput?.Deal;
+    const companyRef = body.activityInput?.Company;
+    const contactRef = body.activityInput?.Contact;
+    const associations = await resolveCreatedMailAssociations({
+      toEmail: primaryRecipient,
+      toEmails: attendeeEmails,
+      ccEmails: body.internalColleagueEmails ?? [],
+      opportunityId:
+        dealRef && "DealID" in dealRef ? dealRef.DealID : null,
+      projectId: body.activityInput?.ProjectId ?? null,
+      companyId:
+        companyRef && "CompanyID" in companyRef ? companyRef.CompanyID : null,
+      contactId:
+        contactRef && "ContactID" in contactRef ? contactRef.ContactID : null,
+    }).catch(() => null);
+
     let draftWebLink: string | null = null;
     let draftMode: "graph_draft" | "deep_link" = "deep_link";
+    let graphDraft: Awaited<ReturnType<typeof createM365DraftEmail>> | null = null;
 
     if (organizerAuth?.integrationId && primaryRecipient) {
       try {
-        const draft = await createM365DraftEmail({
+        graphDraft = await createM365DraftEmail({
           integrationId: organizerAuth.integrationId,
           toEmail: primaryRecipient,
-          subject: `Meeting times: ${subject}`,
+          toEmails: associations?.toEmails.length ? associations.toEmails : attendeeEmails,
+          ccEmails: associations?.ccEmails,
+          subject: mailSubject,
           bodyHtml: emailHtml,
+          opportunityName: associations?.opportunityName,
+          projectName: associations?.projectName,
         });
-        draftWebLink = outlookDraftComposeHref(draft.draftId);
+        draftWebLink = outlookDraftComposeHref(graphDraft.draftId);
         draftMode = "graph_draft";
       } catch (error) {
         console.warn(
@@ -146,8 +172,28 @@ export async function POST(request: Request) {
     if (!draftWebLink) {
       draftWebLink = generateOutlookDeepLink({
         toEmail: primaryRecipient,
-        subject: `Meeting times: ${subject}`,
+        ccEmails: associations?.ccEmails,
+        subject: mailSubject,
         body: htmlToPlain(emailHtml),
+      });
+    }
+
+    if (associations && associations.recipientEmails.length > 0) {
+      await logCreatedMailRecord({
+        externalMessageId: graphDraft?.draftId ?? null,
+        conversationId: graphDraft?.conversationId ?? null,
+        senderEmail: graphDraft?.senderEmail ?? body.organizerEmail?.trim() ?? null,
+        subject: mailSubject,
+        bodyHtml: emailHtml,
+        bodyPreview: graphDraft?.bodyPreview ?? null,
+        webLink: draftMode === "graph_draft" ? draftWebLink : null,
+        sentAt: graphDraft?.createdAt ?? new Date(),
+        associations,
+      }).catch((logError) => {
+        console.warn(
+          "[meeting-slots/propose] mail log failed:",
+          logError instanceof Error ? logError.message : logError,
+        );
       });
     }
 

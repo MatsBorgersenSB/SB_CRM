@@ -6,7 +6,6 @@ import { ActivityCalendar } from "@/components/calendar/activity-calendar";
 import { SmartActivityWorkspace } from "@/components/activities/smart-activity-workspace";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { WorkspaceMain, WorkspaceStack } from "@/components/ui/workspace-main";
-import { WorkspacePageTitle } from "@/components/ui/workspace-page-title";
 import { WorkspaceTopBar } from "@/components/ui/workspace-top-bar";
 import { cn } from "@/lib/cn";
 import type { Company } from "@/types/company";
@@ -23,28 +22,20 @@ type ActivitiesShellProps = {
   syncedMail?: SyncedMailSummary;
 };
 
-type ActivitiesMode = "work" | "timeline" | "calendar";
+type ActivitiesMode = "work" | "agenda" | "board" | "calendar" | "timeline";
 
-const MODES: { id: ActivitiesMode; label: string; hint: string }[] = [
-  {
-    id: "work",
-    label: "Work",
-    hint: "Review, search, filter, sort, and group every activity across your organization.",
-  },
-  {
-    id: "timeline",
-    label: "Timeline",
-    hint: "Chronological relationship memory across all matching activities.",
-  },
-  {
-    id: "calendar",
-    label: "Calendar",
-    hint: "Meetings, visits, and events by day — synced with your active filters.",
-  },
+const MODES: { id: ActivitiesMode; label: string }[] = [
+  { id: "work", label: "Table" },
+  { id: "agenda", label: "Agenda" },
+  { id: "board", label: "Board" },
+  { id: "calendar", label: "Calendar" },
+  { id: "timeline", label: "Timeline" },
 ];
 
 function readMode(value: string | null): ActivitiesMode {
   if (value === "calendar") return "calendar";
+  if (value === "agenda") return "agenda";
+  if (value === "board") return "board";
   if (value === "timeline") return "timeline";
   return "work";
 }
@@ -58,7 +49,6 @@ export function ActivitiesShell({
 }: ActivitiesShellProps) {
   const searchParams = useSearchParams();
   const mode = readMode(searchParams.get("mode"));
-  const active = MODES.find((item) => item.id === mode) ?? MODES[0]!;
 
   const hrefFor = (target: ActivitiesMode) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -91,13 +81,14 @@ export function ActivitiesShell({
       </WorkspaceTopBar>
 
       {mode === "calendar" ? (
-        <ActivityCalendar companies={companies} />
+        <ActivityCalendar
+          companies={companies}
+          pipelines={pipelines}
+          assignableUsers={assignableUsers}
+        />
       ) : (
         <WorkspaceMain>
           <WorkspaceStack>
-            <section className="dashboard-card p-4 sm:p-6">
-              <WorkspacePageTitle icon="activity" title="Activities" subtitle={active.hint} />
-            </section>
             <SmartActivityWorkspace
               activities={activities}
               companies={companies}

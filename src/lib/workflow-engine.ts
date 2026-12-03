@@ -4,6 +4,10 @@ import {
   generateOutlookDeepLink,
   getActiveM365AccessToken,
 } from "@/lib/m365-client";
+import {
+  logCreatedMailRecord,
+  resolveCreatedMailAssociations,
+} from "@/lib/mail-creation-log";
 import { createActivity } from "@/lib/pipeline-db";
 import { getPrisma, withPrismaRetry } from "@/lib/prisma";
 
@@ -279,14 +283,36 @@ async function runSideEffect(
         (typeof action.bodyHtml === "string" && action.bodyHtml) ||
         `<p>${payload.recommendation}</p>`;
 
+      const associations = await resolveCreatedMailAssociations({
+        toEmail,
+        opportunityId: execution.opportunityId ?? null,
+        companyId: execution.companyId ?? null,
+      }).catch(() => null);
+
       const active = await getActiveM365AccessToken();
       if (active?.integrationId) {
         const draft = await createM365DraftEmail({
           integrationId: active.integrationId,
           toEmail,
+          toEmails: associations?.toEmails,
           subject,
           bodyHtml,
+          opportunityName: associations?.opportunityName,
+          projectName: associations?.projectName,
         });
+        if (associations && associations.recipientEmails.length > 0) {
+          await logCreatedMailRecord({
+            externalMessageId: draft.draftId,
+            conversationId: draft.conversationId,
+            senderEmail: draft.senderEmail,
+            subject,
+            bodyHtml,
+            bodyPreview: draft.bodyPreview,
+            webLink: draft.webLink,
+            sentAt: draft.createdAt ?? new Date(),
+            associations,
+          }).catch(() => undefined);
+        }
         return {
           type: "generate_outlook_draft",
           mode: "graph_draft",
@@ -300,6 +326,15 @@ async function runSideEffect(
         subject,
         body: bodyHtml.replace(/<[^>]+>/g, " "),
       });
+      if (associations && associations.recipientEmails.length > 0) {
+        await logCreatedMailRecord({
+          subject,
+          bodyHtml,
+          webLink: null,
+          sentAt: new Date(),
+          associations,
+        }).catch(() => undefined);
+      }
       return {
         type: "generate_outlook_draft",
         mode: "deep_link",

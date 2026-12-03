@@ -1,9 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { openOutlookDraft } from "@/components/opportunities/draft-in-outlook-button";
 import {
-  m365ComposeHref,
-  outlookComposeHref,
   teamsMeetingComposeHref,
   telHref,
 } from "@/lib/compose-actions";
@@ -46,6 +46,41 @@ export function SmartAssistEmailAssistant({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const handleOpenLoggedDraft = async () => {
+    if (!briefing.to?.trim()) return;
+    setDraftBusy(true);
+    setDraftError(null);
+    try {
+      const opportunityId =
+        attentionItem.objectType === "Opportunity"
+          ? attentionItem.sourceObjectId
+          : undefined;
+      const contactId =
+        attentionItem.objectType === "Contact"
+          ? attentionItem.sourceObjectId
+          : undefined;
+      const bodyHtml = briefing.body
+        .split(/\n{2,}/)
+        .map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`)
+        .join("");
+
+      await openOutlookDraft({
+        toEmail: briefing.to,
+        subject: briefing.subject,
+        bodyHtml,
+        opportunityId,
+        companyId: attentionItem.companyId || undefined,
+        contactId,
+      });
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : "Could not open Outlook draft");
+    } finally {
+      setDraftBusy(false);
+    }
+  };
 
   const handleCreateFollowUp = () => {
     stashSmartAssistPrefill({
@@ -120,21 +155,15 @@ export function SmartAssistEmailAssistant({
           </div>
         </div>
 
-        <footer className="flex flex-wrap gap-2 border-t border-carbon-blue/10 bg-carbon-blue/[0.02] px-5 py-4">
-          <a
-            href={m365ComposeHref(briefing.to, briefing.subject, briefing.body)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={actionButtonClass}
+        <footer className="flex flex-wrap items-center gap-2 border-t border-carbon-blue/10 bg-carbon-blue/[0.02] px-5 py-4">
+          <button
+            type="button"
+            disabled={draftBusy || !briefing.to?.trim()}
+            onClick={() => void handleOpenLoggedDraft()}
+            className={`${actionButtonClass} disabled:opacity-50`}
           >
-            Create Outlook Draft
-          </a>
-          <a
-            href={outlookComposeHref(briefing.to, briefing.subject, briefing.body)}
-            className={secondaryButtonClass}
-          >
-            Open Outlook
-          </a>
+            {draftBusy ? "Logging & opening Outlook…" : "Create Outlook Draft"}
+          </button>
           <a
             href={teamsMeetingComposeHref(briefing.suggestedMeetingTitle, meetingBody)}
             target="_blank"
@@ -162,6 +191,9 @@ export function SmartAssistEmailAssistant({
           >
             Close
           </button>
+          {draftError ? (
+            <p className="w-full text-[12px] text-thermal-red">{draftError}</p>
+          ) : null}
         </footer>
       </div>
     </div>

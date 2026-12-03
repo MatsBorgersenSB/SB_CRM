@@ -70,14 +70,18 @@ export function buildContact360Verdict(input: {
   onProject: boolean;
   mailProjectNotOnRoster?: string | null;
   mailOpportunityNotOnRoster?: string | null;
+  nextMeetingLabel?: string | null;
+  openTaskCount?: number;
 }): Contact360Verdict {
   const lastInteractionAt = laterIso(input.lastActivityAt, input.lastMailAt);
   const lastInteractionSource = sourceOfLatest(input.lastActivityAt, input.lastMailAt);
   const cadence = contactCadenceFromLastTouch(input.engagementCadence, lastInteractionAt);
   const name = input.firstName.trim() || "this person";
   const buyingUnknown = !input.buyingRole?.trim();
+  const nextMeeting = input.nextMeetingLabel?.trim() || null;
+  const openTasks = input.openTaskCount ?? 0;
 
-  if (!lastInteractionAt) {
+  if (!lastInteractionAt && !nextMeeting && openTasks === 0) {
     return {
       lastInteractionAt: null,
       lastInteractionSource: null,
@@ -88,7 +92,16 @@ export function buildContact360Verdict(input: {
   }
 
   const via = lastInteractionSource === "outlook" ? " in Outlook" : "";
-  const parts: string[] = [`Last touch was${via}.`];
+  const parts: string[] = [];
+  if (nextMeeting) {
+    parts.push(`Upcoming: ${nextMeeting}.`);
+  }
+  if (openTasks > 0) {
+    parts.push(`${openTasks} open ${openTasks === 1 ? "task" : "tasks"}.`);
+  }
+  if (lastInteractionAt) {
+    parts.push(`Last touch was${via}.`);
+  }
   if (buyingUnknown) parts.push("Buying role is unknown.");
 
   let nextAction = "Reply if the thread is still open, or log the next commitment.";

@@ -82,6 +82,12 @@ export function resolveActivityAttendeeEmails(
     seen.add(email);
     emails.push(email);
   }
+  for (const colleague of activity.SharedWith ?? []) {
+    const email = colleague.Email?.trim().toLowerCase();
+    if (!email || !email.includes("@") || seen.has(email)) continue;
+    seen.add(email);
+    emails.push(email);
+  }
   return emails;
 }
 

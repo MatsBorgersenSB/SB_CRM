@@ -45,6 +45,8 @@ export function EmailMessageActions({
   contactId = null,
   contactName = null,
   contactPhone = null,
+  companyId,
+  conversationId,
   opportunityId,
   opportunityName = null,
   projectId,
@@ -62,6 +64,8 @@ export function EmailMessageActions({
   contactId?: string | null;
   contactName?: string | null;
   contactPhone?: string | null;
+  companyId?: string;
+  conversationId?: string;
   opportunityId?: string;
   opportunityName?: string | null;
   projectId?: string;
@@ -102,6 +106,9 @@ export function EmailMessageActions({
           bodyHtml: replyDraft.bodyHtml,
           opportunityId,
           projectId,
+          companyId,
+          contactId: contactId ?? undefined,
+          conversationId,
         },
         role,
       );

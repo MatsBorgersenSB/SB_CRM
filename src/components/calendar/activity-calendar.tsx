@@ -2,14 +2,20 @@
 
 import { formatDate, formatShortDate, formatTime } from "@/lib/regional-format-preference";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Plus, Search, Video, X } from "lucide-react";
+import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
 import { COMPANY_SECTOR_PRESETS } from "@/lib/company-sectors";
 import { FilterTransparencyBar } from "@/components/ui/filter-transparency-bar";
 import { SmartAssistResolutionCard } from "@/components/smartassist/SmartAssistResolutionCard";
+import { useAuth } from "@/context/auth-context";
+import type { UntrackedOutlookCalendarEvent } from "@/app/api/m365/calendar/upcoming/route";
 import type { SmartAssistResolution } from "@/lib/smartassist/omniOrchestrator";
 import { cn } from "@/lib/cn";
 import type { Company } from "@/types/company";
+import type { PipelineRow } from "@/types/pipeline";
+import type { StandardBioUserRecord } from "@/types/user-access";
 import type { FilterSummaryChip } from "@/types/workspace-filters";
 import {
   FLOATING_ACTIVITIES,
@@ -53,12 +59,21 @@ function isBannerCalendarActivity(activity: CalendarActivity): boolean {
 const inputClass =
   "mt-1 w-full border border-border bg-white px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/40";
 
-export function ActivityCalendar({ companies = [] }: { companies?: Company[] } = {}) {
+export function ActivityCalendar({
+  companies = [],
+  pipelines = [],
+  assignableUsers = [],
+}: {
+  companies?: Company[];
+  pipelines?: PipelineRow[];
+  assignableUsers?: StandardBioUserRecord[];
+} = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { user } = useAuth();
 
-  const [view, setView] = useState<CalendarView>("week");
+  const [view, setView] = useState<CalendarView>("work_week");
   const [anchor, setAnchor] = useState(() => new Date());
   const [sector, setSector] = useState<CalendarSectorFilter>("all");
   const [type, setType] = useState<SmartActivityType | "all">(() => {
@@ -74,6 +89,10 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
     () => searchParams.get("scope") === "all" || searchParams.get("scope") === "completed",
   );
   const [activities, setActivities] = useState<CalendarActivity[]>([]);
+  const [outlookEvents, setOutlookEvents] = useState<CalendarActivity[]>([]);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [savingOutlookId, setSavingOutlookId] = useState<string | null>(null);
   const [loadedRangeKey, setLoadedRangeKey] = useState<string>("");
   const [errorRangeKey, setErrorRangeKey] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -103,7 +122,7 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
   );
 
   const range = useMemo(() => visibleRange(view, anchor), [view, anchor]);
-  const rangeKey = `${range.start.toISOString()}|${range.end.toISOString()}`;
+  const rangeKey = `${range.start.toISOString()}|${range.end.toISOString()}|${reloadTick}`;
   const status: "loading" | "ready" | "error" =
     errorRangeKey === rangeKey
       ? "error"
@@ -140,11 +159,57 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
         if (error instanceof DOMException && error.name === "AbortError") return;
         setErrorRangeKey(rangeKey);
       });
+
+    fetch(`/api/m365/calendar/upcoming?${params}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { events?: UntrackedOutlookCalendarEvent[] } | null) => {
+        if (!payload?.events) {
+          setOutlookEvents([]);
+          return;
+        }
+        setOutlookEvents(
+          payload.events.map((ev) => ({
+            id: `outlook:${ev.id}`,
+            title: ev.subject,
+            type: ev.isTeams ? "TEAMS_MEETING" : "MEETING",
+            startDate: ev.startDate,
+            endDate: ev.endDate,
+            isAiProposed: false,
+            completedAt: null,
+            teamsJoinUrl: ev.joinUrl,
+            outlookOnly: true,
+            outlookEventId: ev.id,
+            outlookWebLink: ev.webLink,
+            outlookAttendees: ev.attendees,
+            event: ev.location
+              ? { location: ev.location, website: null, organizer: null, objective: null, themes: [] }
+              : null,
+            companyId: ev.suggestedCompanyId,
+            opportunityId: null,
+            company: ev.suggestedCompanyId && ev.suggestedCompanyName
+              ? { id: ev.suggestedCompanyId, name: ev.suggestedCompanyName, sectorTag: null }
+              : null,
+            opportunity: null,
+          })),
+        );
+      })
+      .catch(() => {
+        /* Outlook calendar overlay is optional */
+      });
+
     return () => {
       controller.abort();
       window.removeEventListener("focus", onFocus);
     };
   }, [rangeKey, range.start, range.end]);
+
+  const combinedActivities = useMemo(
+    () => [...activities, ...outlookEvents],
+    [activities, outlookEvents],
+  );
 
   const companyOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -204,8 +269,8 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
   );
 
   const visibleCount = useMemo(
-    () => activities.filter(matchesFilters).length,
-    [activities, matchesFilters],
+    () => combinedActivities.filter(matchesFilters).length,
+    [combinedActivities, matchesFilters],
   );
 
   const activeFilterChips = useMemo<FilterSummaryChip[]>(() => {
@@ -274,7 +339,7 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
   }, [syncCalendarParams]);
 
   const floatingWindow = useMemo(() => {
-    if (view === "week") return visibleRange("week", anchor);
+    if (view === "week" || view === "work_week") return visibleRange(view, anchor);
     return { start: startOfDay(anchor), end: endOfDay(anchor) };
   }, [view, anchor]);
 
@@ -292,15 +357,37 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
 
   const timed = useMemo(
     () =>
-      activities.filter(
+      combinedActivities.filter(
         (activity) =>
           (TIME_BOUND_ACTIVITIES as readonly string[]).includes(activity.type) &&
           matchesFilters(activity),
       ),
-    [activities, matchesFilters],
+    [combinedActivities, matchesFilters],
   );
 
-  const selected = activities.find((activity) => activity.id === selectedId) ?? null;
+  const selected = combinedActivities.find((activity) => activity.id === selectedId) ?? null;
+
+  const saveOutlookEvent = useCallback(async (activity: CalendarActivity) => {
+    if (!activity.outlookEventId) return;
+    setSavingOutlookId(activity.outlookEventId);
+    try {
+      const res = await fetch("/api/m365/calendar/upcoming", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId: activity.outlookEventId,
+          companyId: activity.companyId ?? undefined,
+        }),
+      });
+      if (!res.ok) throw new Error("Save failed");
+      setOutlookEvents((curr) => curr.filter((item) => item.id !== activity.id));
+      setSelectedId(null);
+      setReloadTick((v) => v + 1);
+      router.refresh();
+    } finally {
+      setSavingOutlookId(null);
+    }
+  }, [router]);
 
   const complete = useCallback(
     async (activity: CalendarActivity) => {
@@ -330,30 +417,37 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
   const shift = (direction: -1 | 1) => {
     setAnchor((current) => {
       if (view === "day") return addDays(current, direction);
-      if (view === "week") return addDays(current, direction * 7);
+      if (view === "week" || view === "work_week") return addDays(current, direction * 7);
       return new Date(current.getFullYear(), current.getMonth() + direction, 1);
     });
   };
+
+  const VIEW_OPTIONS: Array<{ id: CalendarView; label: string }> = [
+    { id: "month", label: "Month" },
+    { id: "work_week", label: "Work week" },
+    { id: "week", label: "Week" },
+    { id: "day", label: "Day" },
+  ];
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex border border-border bg-white">
-            {(["month", "week", "day"] as const).map((option) => (
+            {VIEW_OPTIONS.map((option) => (
               <button
-                key={option}
+                key={option.id}
                 type="button"
-                aria-pressed={view === option}
-                onClick={() => setView(option)}
+                aria-pressed={view === option.id}
+                onClick={() => setView(option.id)}
                 className={cn(
-                  "px-3 py-1.5 text-xs capitalize",
-                  view === option
+                  "px-3 py-1.5 text-xs",
+                  view === option.id
                     ? "bg-foreground text-white"
                     : "text-muted-foreground hover:bg-muted",
                 )}
               >
-                {option}
+                {option.label}
               </button>
             ))}
           </div>
@@ -482,13 +576,21 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
             />
             Show completed
           </label>
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex h-[30px] items-center gap-1.5 border border-upcycle-orange/30 bg-upcycle-orange px-3 text-xs font-semibold text-white transition-colors hover:bg-upcycle-orange/90"
+          >
+            <Plus className="size-3.5" strokeWidth={2} />
+            New activity
+          </button>
         </div>
       </div>
 
       <FilterTransparencyBar
         entityLabel="Activities in range"
         filteredCount={visibleCount}
-        totalCount={activities.length}
+        totalCount={combinedActivities.length}
         activeFilters={activeFilterChips}
         onClearAll={activeFilterChips.length > 0 ? handleClearAllCalendarFilters : undefined}
         className="border border-border"
@@ -540,7 +642,10 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
           <MonthGrid
             anchor={anchor}
             activities={timed}
-            onSelectDay={setAnchor}
+            onSelectDay={(day) => {
+              setAnchor(day);
+              setView("day");
+            }}
             onOpen={setSelectedId}
           />
         ) : (
@@ -548,7 +653,9 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
             days={
               view === "day"
                 ? [startOfDay(anchor)]
-                : daysInRange(startOfWeek(anchor), 7)
+                : view === "work_week"
+                  ? daysInRange(startOfWeek(anchor), 5)
+                  : daysInRange(startOfWeek(anchor), 7)
             }
             activities={timed}
             onOpen={setSelectedId}
@@ -560,11 +667,34 @@ export function ActivityCalendar({ companies = [] }: { companies?: Company[] } =
         <ActivityDetail
           key={selected.id}
           activity={selected}
-          pending={pendingIds.includes(selected.id)}
+          pending={
+            pendingIds.includes(selected.id) ||
+            Boolean(selected.outlookEventId && savingOutlookId === selected.outlookEventId)
+          }
           onClose={() => setSelectedId(null)}
           onComplete={() => void complete(selected)}
+          onSaveOutlook={() => void saveOutlookEvent(selected)}
         />
       ) : null}
+
+      <ActivityCreateWizard
+        key={`cal-${dateKey(anchor)}`}
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={() => {
+          setCreateOpen(false);
+          setReloadTick((v) => v + 1);
+          router.refresh();
+        }}
+        companies={companies}
+        pipelines={pipelines}
+        preset={{
+          ActivityType: "Teams Meeting",
+          ActivityDate: `${dateKey(anchor)}T09:00:00`,
+        }}
+        defaultOwner={user}
+        assignableUsers={assignableUsers}
+      />
     </div>
   );
 }
@@ -581,7 +711,7 @@ function periodLabel(view: CalendarView, anchor: Date): string {
     });
   }
   const start = startOfWeek(anchor);
-  const end = addDays(start, 6);
+  const end = addDays(start, view === "work_week" ? 4 : 6);
   const startLabel = formatShortDate(start);
   const endLabel = formatDate(end);
   return `${startLabel} – ${endLabel}`;
@@ -656,10 +786,19 @@ function MonthGrid({
                     !isBannerCalendarActivity(activity) && activityDateKey(activity.startDate) === key,
                 );
                 return (
-                  <div key={key} className="flex min-h-16 flex-col gap-1 px-1 pb-1.5">
-                    {blocks.slice(0, 2).map((activity) => (
+                  <div key={key} className="flex min-h-20 flex-col gap-1 px-1 pb-1.5">
+                    {blocks.slice(0, 3).map((activity) => (
                       <EventButton key={activity.id} activity={activity} onOpen={onOpen} />
                     ))}
+                    {blocks.length > 3 ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectDay(day)}
+                        className="px-1.5 py-0.5 text-left text-[11px] font-semibold text-upcycle-orange hover:underline"
+                      >
+                        +{blocks.length - 3} more
+                      </button>
+                    ) : null}
                   </div>
                 );
               })}
@@ -732,18 +871,25 @@ function TimeGrid({
         {days.map((day) => {
           const key = dateKey(day);
           const dayBlocks = blocks.filter((activity) => activityDateKey(activity.startDate) === key);
+          const placed = layoutDayBlocks(dayBlocks);
           return (
             <div key={key} className="relative border-l border-border/70" style={{ height: HOURS.length * 56 }}>
               {HOURS.map((hour) => (
                 <div key={hour} className="h-14 border-b border-border/50" />
               ))}
-              {dayBlocks.map((activity) => {
-                const box = blockPosition(activity);
+              {placed.map(({ activity, box, lane, laneCount }) => {
+                const widthPct = 100 / laneCount;
+                const leftPct = lane * widthPct;
                 return (
                   <div
                     key={activity.id}
-                    className="absolute inset-x-1"
-                    style={{ top: box.top, height: box.height }}
+                    className="absolute px-0.5"
+                    style={{
+                      top: box.top,
+                      height: box.height,
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                    }}
                   >
                     <EventButton activity={activity} onOpen={onOpen} />
                   </div>
@@ -791,6 +937,64 @@ function blockPosition(activity: CalendarActivity): { top: number; height: numbe
   };
 }
 
+function layoutDayBlocks(
+  activities: CalendarActivity[],
+): Array<{
+  activity: CalendarActivity;
+  box: { top: number; height: number };
+  lane: number;
+  laneCount: number;
+}> {
+  const positioned = activities
+    .map((activity) => {
+      const box = blockPosition(activity);
+      return { activity, box, start: box.top, end: box.top + box.height };
+    })
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const clusters: Array<typeof positioned> = [];
+  for (const item of positioned) {
+    const last = clusters[clusters.length - 1];
+    if (!last || item.start >= Math.max(...last.map((entry) => entry.end))) {
+      clusters.push([item]);
+    } else {
+      last.push(item);
+    }
+  }
+
+  const result: Array<{
+    activity: CalendarActivity;
+    box: { top: number; height: number };
+    lane: number;
+    laneCount: number;
+  }> = [];
+
+  for (const cluster of clusters) {
+    const laneEnds: number[] = [];
+    const assigned = cluster.map((item) => {
+      let lane = laneEnds.findIndex((endY) => endY <= item.start);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(item.end);
+      } else {
+        laneEnds[lane] = item.end;
+      }
+      return { item, lane };
+    });
+    const laneCount = Math.max(1, laneEnds.length);
+    for (const entry of assigned) {
+      result.push({
+        activity: entry.item.activity,
+        box: entry.item.box,
+        lane: entry.lane,
+        laneCount,
+      });
+    }
+  }
+
+  return result;
+}
+
 function EventButton({
   activity,
   onOpen,
@@ -809,15 +1013,21 @@ function EventButton({
       type="button"
       onClick={() => onOpen(activity.id)}
       className={cn(
-        "flex w-full items-start justify-between gap-2 border bg-white px-2 py-1 text-left text-[12px] leading-tight text-foreground",
-        sectorBorderClass(activity.company?.sectorTag ?? null),
+        "flex h-full w-full items-start justify-between gap-1.5 overflow-hidden border bg-white px-2 py-1 text-left text-[12px] leading-tight text-foreground",
+        activity.outlookOnly
+          ? "border-dashed border-upcycle-orange/50 bg-upcycle-orange/[0.05] border-l-[3px] border-l-upcycle-orange"
+          : sectorBorderClass(activity.company?.sectorTag ?? null),
         activity.isAiProposed && "border-dashed opacity-80",
         banner && "bg-[#f7f7f8]",
       )}
     >
       <span className="min-w-0">
         <span className="block truncate font-medium">{activity.title}</span>
-        {activity.company ? (
+        {activity.outlookOnly ? (
+          <span className="block truncate text-[10.5px] font-medium text-upcycle-orange">
+            Outlook · unsaved
+          </span>
+        ) : activity.company ? (
           <span className="block truncate text-muted-foreground">{activity.company.name}</span>
         ) : null}
       </span>
@@ -835,11 +1045,13 @@ function ActivityDetail({
   pending,
   onClose,
   onComplete,
+  onSaveOutlook,
 }: {
   activity: CalendarActivity;
   pending: boolean;
   onClose: () => void;
   onComplete: () => void;
+  onSaveOutlook: () => void;
 }) {
   const [resolution, setResolution] = useState<SmartAssistResolution | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -905,6 +1117,21 @@ function ActivityDetail({
             {amount ? ` · ${amount}` : ""}
           </p>
         ) : null}
+        {activity.outlookAttendees && activity.outlookAttendees.length > 0 ? (
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Attendees ({activity.outlookAttendees.length})
+            </p>
+            <ul className="mt-1 space-y-0.5 text-xs text-foreground/80">
+              {activity.outlookAttendees.slice(0, 6).map((person) => (
+                <li key={person.email} className="truncate">
+                  {person.name}
+                  {person.name !== person.email ? ` (${person.email})` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {!activity.company && !activity.event && activity.title.trim() ? (
           resolution ? (
             <SmartAssistResolutionCard
@@ -943,15 +1170,47 @@ function ActivityDetail({
           )
         ) : null}
       </div>
-      <footer className="border-t border-border px-4 py-3">
-        <button
-          type="button"
-          disabled={pending || Boolean(activity.completedAt)}
-          onClick={onComplete}
-          className="w-full bg-foreground px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-        >
-          Complete
-        </button>
+      <footer className="flex flex-col gap-2 border-t border-border px-4 py-3">
+        {activity.teamsJoinUrl ? (
+          <a
+            href={activity.teamsJoinUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex w-full items-center justify-center gap-1.5 border border-carbon-blue/20 bg-white px-3 py-2 text-xs font-semibold text-carbon-blue hover:border-upcycle-orange hover:text-upcycle-orange"
+          >
+            <Video className="size-3.5" strokeWidth={2} />
+            Join Teams meeting
+          </a>
+        ) : null}
+        {activity.outlookOnly ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onSaveOutlook}
+            className="inline-flex w-full items-center justify-center gap-1.5 bg-upcycle-orange px-3 py-2 text-xs font-semibold text-white hover:bg-upcycle-orange/90 disabled:opacity-50"
+          >
+            <Download className="size-3.5" strokeWidth={2} />
+            {pending ? "Saving…" : "Save to SmartCRM"}
+          </button>
+        ) : (
+          <div className="flex gap-2">
+            <Link
+              href={`/activities/${encodeURIComponent(activity.trackingId || activity.id)}`}
+              className="inline-flex flex-1 items-center justify-center gap-1 border border-carbon-blue/15 bg-white px-3 py-2 text-xs font-semibold text-carbon-blue hover:border-upcycle-orange hover:text-upcycle-orange"
+            >
+              Open workspace
+              <ArrowUpRight className="size-3.5" strokeWidth={2} />
+            </Link>
+            <button
+              type="button"
+              disabled={pending || Boolean(activity.completedAt)}
+              onClick={onComplete}
+              className="flex-1 bg-foreground px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {activity.completedAt ? "Completed" : "Complete"}
+            </button>
+          </div>
+        )}
       </footer>
     </aside>
   );

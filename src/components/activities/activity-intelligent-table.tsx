@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, FileText, Video } from "lucide-react";
 import { ActivityTypeIcon } from "@/components/activities/activity-type-icon";
 import { TaskAssigneeSelect } from "@/components/activities/task-assignee-select";
 import { TaskShareControl } from "@/components/activities/task-share-control";
@@ -204,7 +204,7 @@ export function ActivityIntelligentTable({
             {vis.signals ? (
               <WorkspaceTableHeadCell className="w-[110px]">Signals</WorkspaceTableHeadCell>
             ) : null}
-            <WorkspaceTableHeadCell className="min-w-[180px]">Next step</WorkspaceTableHeadCell>
+            <WorkspaceTableHeadCell className="min-w-[180px]">Next step / Outcome</WorkspaceTableHeadCell>
             <WorkspaceTableHeadCell
               align="right"
               className="w-[108px]"
@@ -315,6 +315,7 @@ function ActivityIntelligentTableRow({
   const href = `/activities/${row.activity.ActivityID}`;
   const attention = attentionMeta(row);
   const sharedCount = row.activity.SharedWith?.length ?? 0;
+  const [editingAssignee, setEditingAssignee] = useState(false);
 
   return (
     <WorkspaceTableBodyRow
@@ -361,16 +362,32 @@ function ActivityIntelligentTableRow({
             >
               {row.headline}
             </Link>
-            <p className="mt-0.5 truncate text-[12px] text-carbon-blue/65">
-              {[
-                row.companyLabel !== "—" ? row.companyLabel : null,
-                row.dealLabel !== "—" ? row.dealLabel : null,
-                row.projectLabel !== "—" ? row.projectLabel : null,
-                row.activity.ActivityType,
-                sharedCount > 0 ? `Shared: ${sharedCount}` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+            <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-carbon-blue/65">
+              <span className="truncate">
+                {[
+                  row.companyLabel !== "—" ? row.companyLabel : null,
+                  !visibility.contact && row.contactLabel !== "—" ? row.contactLabel : null,
+                  row.dealLabel !== "—" ? row.dealLabel : null,
+                  row.projectLabel !== "—" ? row.projectLabel : null,
+                  row.activity.ActivityType,
+                  sharedCount > 0 ? `Shared: ${sharedCount}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              {row.activity.TeamsJoinUrl ? (
+                <a
+                  href={row.activity.TeamsJoinUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => event.stopPropagation()}
+                  title="Join Teams meeting"
+                  className="inline-flex shrink-0 items-center gap-0.5 border border-carbon-blue/15 bg-white px-1.5 py-0.2 text-[10px] font-semibold text-carbon-blue/75 hover:border-upcycle-orange hover:text-upcycle-orange"
+                >
+                  <Video className="size-2.5" strokeWidth={2} />
+                  Teams
+                </a>
+              ) : null}
             </p>
           </div>
         </div>
@@ -468,9 +485,19 @@ function ActivityIntelligentTableRow({
       ) : null}
 
       <WorkspaceTableBodyCell className="align-top">
-        <p className="line-clamp-2 text-[12.5px] leading-snug text-carbon-blue/85">
-          {row.recommendedAction}
-        </p>
+        {row.recommendedAction ? (
+          <p
+            className={`line-clamp-2 text-[12.5px] leading-snug ${
+              row.isCompleted || row.isCancelled
+                ? "text-carbon-blue/60"
+                : "text-carbon-blue/85"
+            }`}
+          >
+            {row.recommendedAction}
+          </p>
+        ) : (
+          <span className="text-[12px] text-carbon-blue/35">—</span>
+        )}
       </WorkspaceTableBodyCell>
 
       <WorkspaceTableBodyCell className="text-right align-top whitespace-nowrap">
@@ -482,14 +509,30 @@ function ActivityIntelligentTableRow({
           className="flex flex-col items-start gap-1.5"
           onClick={(event) => event.stopPropagation()}
         >
-          {onAssigneeChange && assigneeOptions.length > 0 ? (
+          {onAssigneeChange && assigneeOptions.length > 0 && editingAssignee ? (
             <TaskAssigneeSelect
               value={row.activity.ActivityOwner}
-              onChange={(next) => void onAssigneeChange(row.activity, next)}
+              onChange={(next) => {
+                setEditingAssignee(false);
+                void onAssigneeChange(row.activity, next);
+              }}
               options={assigneeOptions}
               label="Give to"
               compact
             />
+          ) : onAssigneeChange && assigneeOptions.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setEditingAssignee(true)}
+              title="Click to assign or change owner"
+              className={`max-w-full truncate border px-2 py-0.5 text-[12px] transition-colors ${
+                row.activity.ActivityOwner?.Title
+                  ? "border-carbon-blue/12 bg-carbon-blue/[0.025] font-medium text-carbon-blue/80 hover:border-upcycle-orange/40 hover:text-carbon-blue"
+                  : "border-dashed border-carbon-blue/15 text-carbon-blue/45 hover:border-upcycle-orange/40 hover:text-upcycle-orange"
+              }`}
+            >
+              {row.activity.ActivityOwner?.Title || "Assign…"}
+            </button>
           ) : row.activity.ActivityOwner?.Title ? (
             <span className="text-[12px] text-carbon-blue/70">
               {row.activity.ActivityOwner.Title}

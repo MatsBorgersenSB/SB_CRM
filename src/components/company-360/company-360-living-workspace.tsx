@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useWhenChanged } from "@/hooks/use-when-changed";
 import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
 import {
   buildCompanyHeroIdentity,
   companyHeroQuickEditToPatch,
@@ -26,6 +25,7 @@ import { AttentionQueueTable } from "@/components/attention/attention-queue-tabl
 import { Company360OverviewStrips } from "@/components/company-360/company-360-overview-strips";
 import { WorkspaceDocumentsPanel } from "@/components/documents/workspace-documents-panel";
 import { CompanyRecentOutlook } from "@/components/company-360/company-recent-outlook";
+import { EntityActivityOverview } from "@/components/activities/entity-activity-overview";
 import { CreateMenu } from "@/components/layout/create-menu";
 import { CompanyDocumentKnowledgePanel } from "@/components/company-360/company-document-knowledge-panel";
 import { AddFindingPanel } from "@/components/knowledge/add-finding-panel";
@@ -184,6 +184,27 @@ export function Company360LivingWorkspace({
     draft: MailOpportunityDraft;
   } | null>(null);
   const [outlookReload, setOutlookReload] = useState(0);
+  const [localActivities, setLocalActivities] = useState(scopedActivities);
+  const [syncedScopedActivities, setSyncedScopedActivities] = useState(scopedActivities);
+  if (syncedScopedActivities !== scopedActivities) {
+    setSyncedScopedActivities(scopedActivities);
+    setLocalActivities(scopedActivities);
+  }
+
+  const handleActivityAdded = useCallback((created?: Activity) => {
+    if (!created) return;
+    setLocalActivities((curr) =>
+      curr.some((item) => item.ActivityID === created.ActivityID)
+        ? curr.map((item) => (item.ActivityID === created.ActivityID ? created : item))
+        : [created, ...curr],
+    );
+  }, []);
+
+  const handleActivityUpdated = useCallback((updated: Activity) => {
+    setLocalActivities((curr) =>
+      curr.map((item) => (item.ActivityID === updated.ActivityID ? updated : item)),
+    );
+  }, []);
 
   const saveCompanyFindings = useCallback(
     async (next: SourceFinding[]) => {
@@ -218,9 +239,18 @@ export function Company360LivingWorkspace({
   useWhenChanged([attentionItems], () => setAttentionDismissTick(0));
 
   const companyActivities = useMemo(
-    () => getActivitiesForCompany(scopedActivities, company),
-    [scopedActivities, company],
+    () => getActivitiesForCompany(localActivities, company),
+    [localActivities, company],
   );
+
+  const companyMatchEmails = useMemo(() => {
+    const emails: string[] = [];
+    for (const c of company.contacts ?? []) {
+      if (c.Email?.trim()) emails.push(c.Email.trim());
+    }
+    if (company.Email?.trim()) emails.push(company.Email.trim());
+    return emails;
+  }, [company.contacts, company.Email]);
 
   const pendingCommitment = useMemo(() => {
     const pending = pickPendingCommitment(companyActivities);
@@ -517,6 +547,7 @@ export function Company360LivingWorkspace({
                       undefined
                     }
                     meetingSubject={company.Title}
+                    onActivityCreated={handleActivityAdded}
                   />
                   <Company360ActionsBar
                     role={role}
@@ -557,11 +588,25 @@ export function Company360LivingWorkspace({
         </div>
       </section>
 
+      <EntityActivityOverview
+        scope="company"
+        companyId={company.CompanyID}
+        companyName={company.Title}
+        companyDomain={company.Domain}
+        matchEmails={companyMatchEmails}
+        activities={companyActivities}
+        companies={companies}
+        pipelines={allPipelines}
+        assignableUsers={assignableUsers}
+        onActivityAdded={handleActivityAdded}
+        onActivityUpdated={handleActivityUpdated}
+      />
+
       <Company360OverviewStrips
         company={company}
         companies={companies}
         role={role}
-        activities={scopedActivities}
+        activities={localActivities}
         deals={linkedPipelines}
         pipelines={allPipelines}
         commercialPackages={commercialPackages}
@@ -662,15 +707,6 @@ export function Company360LivingWorkspace({
           />
         </WorkspacePanel>
       ) : null}
-
-      <p id="activities" className="px-1 text-[13px] text-carbon-blue/50">
-        {companyActivities.length === 0
-          ? "No CRM activities yet. Outlook mail still counts as last touch."
-          : `${companyActivities.length} logged ${companyActivities.length === 1 ? "activity" : "activities"}.`}{" "}
-        <Link href="/activities" className="font-semibold text-upcycle-orange hover:underline">
-          Open activities
-        </Link>
-      </p>
 
       <WorkspacePanel
         title="Documents"

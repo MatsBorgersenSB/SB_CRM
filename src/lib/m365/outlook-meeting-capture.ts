@@ -164,14 +164,14 @@ async function resolveSessionOwner(): Promise<SharePointPerson | null> {
  * Idempotent: the same calendar event or mail never produces a second activity.
  */
 export async function saveOutlookMeetingAsActivity(input: {
-  seed: OutlookMeetingSeed;
+  seed?: Partial<OutlookMeetingSeed>;
   event: GraphCalendarEvent;
-  companyId: string;
+  companyId?: string;
   contactId?: string;
 }): Promise<{ activity: Activity; created: boolean }> {
   const existing = await findSavedMeetingActivity({
     eventId: input.event.id,
-    externalMessageId: input.seed.externalMessageId,
+    externalMessageId: input.seed?.externalMessageId,
   });
   if (existing) return { activity: existing, created: false };
 
@@ -185,16 +185,18 @@ export async function saveOutlookMeetingAsActivity(input: {
       ? Math.max(15, Math.round((endMs - startMs) / 60_000))
       : 60;
   const subject =
-    input.event.subject?.trim() || stripResponsePrefix(input.seed.subject ?? "") || "Meeting";
+    input.event.subject?.trim() || stripResponsePrefix(input.seed?.subject ?? "") || "Meeting";
   const isTeams = Boolean(input.event.isOnlineMeeting || input.event.onlineMeeting?.joinUrl);
   const activityType = isTeams ? "Teams Meeting" : "Meeting";
   const owner = await resolveSessionOwner();
+  const description = input.event.bodyPreview?.trim() || "Saved from Outlook.";
 
   const created = await createActivityRecord({
     ActivityType: activityType,
     ActivityDate: new Date(startMs).toISOString(),
+    ActivityEndDate: Number.isFinite(endMs) && endMs > startMs ? new Date(endMs).toISOString() : undefined,
     Subject: subject,
-    ActivityDescription: "Saved from Outlook.",
+    ActivityDescription: description,
     Summary: subject,
     ActionRequired: false,
     NextAction: "",
@@ -203,9 +205,9 @@ export async function saveOutlookMeetingAsActivity(input: {
     ActionOutcome: "",
     DurationMinutes: durationMinutes,
     M365Targets: inferM365Targets(activityType),
-    OutlookMessageId: input.seed.externalMessageId,
-    OutlookConversationId: input.seed.conversationId,
-    Company: { CompanyID: input.companyId },
+    OutlookMessageId: input.seed?.externalMessageId,
+    OutlookConversationId: input.seed?.conversationId,
+    Company: input.companyId ? { CompanyID: input.companyId } : null,
     Contact: input.contactId ? { ContactID: input.contactId } : null,
     ActivityOwner: owner,
   });

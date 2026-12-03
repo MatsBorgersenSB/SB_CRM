@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRequestRole } from "@/lib/api-auth";
+import { auth } from "@/lib/auth";
 import {
   createM365DraftEmail,
   generateOutlookDeepLink,
@@ -8,26 +9,26 @@ import {
   outlookDraftComposeHref,
 } from "@/lib/m365-client";
 import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
-import { getPrisma } from "@/lib/prisma";
-
-function htmlToPlainText(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .trim();
-}
+import { htmlToPlainTextPreview } from "@/lib/mail-creation-helpers";
+import {
+  logCreatedMailRecord,
+  resolveCreatedMailAssociations,
+} from "@/lib/mail-creation-log";
 
 /**
  * POST /api/m365/draft
- * Body: { toEmail, subject, bodyHtml, opportunityId?, projectId?, integrationId? }
+ * Body: {
+ *   toEmail?, toEmails?, ccEmail?, ccEmails?,
+ *   subject, bodyHtml?,
+ *   opportunityId?, projectId?, companyId?, contactId?, conversationId?,
+ *   integrationId?
+ * }
  *
  * Active M365 integration → Graph draft + webLink
  * Otherwise → Outlook compose deepLink fallback
+ *
+ * Always automatically logs and stores the created mail in SmartCRM (`EmailMessageRecord`)
+ * linked to the associated opportunity/project, company(ies), and contact(s).
  */
 export async function POST(request: Request) {
   const role = getRequestRole(request);
@@ -38,61 +39,85 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       toEmail?: string;
+      toEmails?: string[];
+      ccEmail?: string;
+      ccEmails?: string[];
       subject?: string;
       bodyHtml?: string;
       opportunityId?: string;
       projectId?: string;
+      companyId?: string;
+      contactId?: string;
+      conversationId?: string;
       integrationId?: string;
     };
 
-    const toEmail = body.toEmail?.trim();
-    const subject = body.subject?.trim();
-    const bodyHtml = body.bodyHtml?.trim();
+    const associations = await resolveCreatedMailAssociations({
+      toEmail: body.toEmail,
+      toEmails: body.toEmails,
+      ccEmail: body.ccEmail,
+      ccEmails: body.ccEmails,
+      opportunityId: body.opportunityId,
+      projectId: body.projectId,
+      companyId: body.companyId,
+      contactId: body.contactId,
+      conversationId: body.conversationId,
+    });
 
-    if (!toEmail || !subject || !bodyHtml) {
+    const subject = body.subject?.trim() || "";
+    const bodyHtml = body.bodyHtml?.trim() || "<p></p>";
+
+    if (associations.toEmails.length === 0 || !subject) {
       return NextResponse.json(
-        { error: "toEmail, subject, and bodyHtml are required" },
+        { error: "At least one valid recipient email and a subject are required" },
         { status: 400 },
       );
     }
 
-    let opportunityName: string | null = null;
-    let projectName: string | null = null;
-    const opportunityId = body.opportunityId?.trim() || null;
-    const projectId = body.projectId?.trim() || null;
-    if (opportunityId) {
-      const opportunity = await getPrisma().opportunity.findUnique({
-        where: { id: opportunityId },
-        select: { name: true },
-      });
-      opportunityName = opportunity?.name ?? null;
-    } else if (projectId) {
-      const { readProjectById } = await import("@/lib/project-db");
-      const project = await readProjectById(projectId);
-      projectName = project?.name ?? null;
-    }
+    const session = await auth().catch(() => null);
+    const sessionSenderEmail =
+      session?.user?.email?.trim().toLowerCase() || null;
 
     let integrationId = body.integrationId?.trim() || null;
     if (integrationId) {
       const token = await getAccessTokenForIntegration(integrationId);
       if (!token) integrationId = null;
     } else {
-      const oid = await getSessionAzureOid();
-      const active = await getActiveM365AccessToken(oid);
+      const oid = await getSessionAzureOid().catch(() => undefined);
+      const active = await getActiveM365AccessToken(oid).catch(() => null);
       integrationId = active?.integrationId ?? null;
     }
+
+    const toHeader = associations.toEmails.join(",");
 
     if (integrationId) {
       const draft = await createM365DraftEmail({
         integrationId,
-        toEmail,
+        toEmail: toHeader,
+        toEmails: associations.toEmails,
+        ccEmails: associations.ccEmails,
         subject,
         bodyHtml,
-        opportunityName,
-        projectName,
+        opportunityName: associations.opportunityName,
+        projectName: associations.projectName,
       });
 
       const composeHref = outlookDraftComposeHref(draft.draftId);
+
+      const logged = await logCreatedMailRecord({
+        externalMessageId: draft.draftId,
+        conversationId: draft.conversationId ?? body.conversationId ?? null,
+        senderEmail: draft.senderEmail ?? sessionSenderEmail,
+        subject,
+        bodyHtml,
+        bodyPreview: draft.bodyPreview,
+        webLink: composeHref,
+        sentAt: draft.createdAt ?? new Date(),
+        associations,
+      }).catch((logError) => {
+        console.error("[m365 draft POST] mail log failed:", logError);
+        return null;
+      });
 
       return NextResponse.json({
         success: true,
@@ -101,23 +126,59 @@ export async function POST(request: Request) {
         // Always open compose — never Graph read webLink (pencil tax).
         webLink: composeHref,
         deepLink: composeHref,
-        opportunityId,
-        projectId,
+        opportunityId: associations.opportunityId,
+        projectId: associations.projectId,
+        loggedEmailId: logged?.emailMessageId ?? null,
+        conversationId: logged?.conversationId ?? draft.conversationId ?? null,
+        linked: {
+          opportunityId: associations.opportunityId,
+          opportunityName: associations.opportunityName,
+          projectId: associations.projectId,
+          projectName: associations.projectName,
+          contactId: associations.primaryContactId,
+          contacts: associations.contacts,
+          companies: associations.companies,
+        },
       });
     }
 
     const deepLink = generateOutlookDeepLink({
-      toEmail,
+      toEmail: toHeader,
+      ccEmails: associations.ccEmails,
       subject,
-      body: htmlToPlainText(bodyHtml),
+      body: htmlToPlainTextPreview(bodyHtml),
+    });
+
+    const logged = await logCreatedMailRecord({
+      conversationId: body.conversationId ?? null,
+      senderEmail: sessionSenderEmail,
+      subject,
+      bodyHtml,
+      webLink: null,
+      sentAt: new Date(),
+      associations,
+    }).catch((logError) => {
+      console.error("[m365 draft POST] fallback mail log failed:", logError);
+      return null;
     });
 
     return NextResponse.json({
       success: true,
       mode: "deep_link",
       deepLink,
-      opportunityId,
-      projectId,
+      opportunityId: associations.opportunityId,
+      projectId: associations.projectId,
+      loggedEmailId: logged?.emailMessageId ?? null,
+      conversationId: logged?.conversationId ?? null,
+      linked: {
+        opportunityId: associations.opportunityId,
+        opportunityName: associations.opportunityName,
+        projectId: associations.projectId,
+        projectName: associations.projectName,
+        contactId: associations.primaryContactId,
+        contacts: associations.contacts,
+        companies: associations.companies,
+      },
     });
   } catch (error) {
     console.error("[m365 draft POST]", error);

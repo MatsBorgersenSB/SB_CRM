@@ -65,7 +65,7 @@ export type ActivityProjectOption = {
 type ActivityCreateWizardProps = {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (created?: import("@/types/activity").Activity) => void;
   companies: Company[];
   pipelines: PipelineRow[];
   projects?: ActivityProjectOption[];
@@ -381,6 +381,7 @@ function ActivityForm({
   const [slotSource, setSlotSource] = useState<"graph" | "fallback" | null>(null);
   const [findingSlots, setFindingSlots] = useState(false);
   const [holdOnCalendar, setHoldOnCalendar] = useState(true);
+  const [sendCalendarInvite, setSendCalendarInvite] = useState(true);
 
   const isEvent = isAllDayActivityType(activityType);
   const isTask = activityType === "TASK";
@@ -728,8 +729,44 @@ function ActivityForm({
         return;
       }
 
-      await syncActivityCreate(baseInput);
-      onCreated();
+      const created = await syncActivityCreate(baseInput);
+
+      let finalActivity = created;
+      if (isMeeting && timing === "planned" && sendCalendarInvite && created?.ActivityID) {
+        try {
+          const scheduleRes = await fetch(
+            `/api/activities/${encodeURIComponent(created.ActivityID)}/schedule-teams`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                title: title.trim(),
+                body: description,
+              }),
+            },
+          );
+          const schedulePayload = (await scheduleRes.json().catch(() => null)) as {
+            activity?: import("@/types/activity").Activity;
+            createdOnGraph?: boolean;
+            linkedExisting?: boolean;
+            openUrl?: string;
+          } | null;
+          if (schedulePayload?.activity) {
+            finalActivity = schedulePayload.activity;
+          }
+          if (
+            !schedulePayload?.createdOnGraph &&
+            !schedulePayload?.linkedExisting &&
+            schedulePayload?.openUrl
+          ) {
+            window.open(schedulePayload.openUrl, "_blank", "noopener,noreferrer");
+          }
+        } catch {
+          // Activity is already persisted in SmartCRM even if Outlook calendar invite failed.
+        }
+      }
+
+      onCreated(finalActivity);
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save the activity.");
@@ -972,34 +1009,47 @@ function ActivityForm({
           ) : (
             <>
               {isMeeting && timing === "planned" ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border border-carbon-blue/10 bg-carbon-blue/[0.015] px-3 py-2">
-                  <span className={LABEL}>Scheduling mode</span>
-                  <div className="inline-flex border border-carbon-blue/12 bg-white">
-                    {(
-                      [
-                        { id: "fixed", label: "Fixed time" },
-                        { id: "propose_slots", label: "Propose times to client (FindTime)" },
-                      ] as const
-                    ).map((mode) => (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        onClick={() => {
-                          setMeetingMode(mode.id);
-                          if (mode.id === "propose_slots" && proposedSlots.length === 0) {
-                            findMutualTimes();
-                          }
-                        }}
-                        className={`px-3 py-1.5 text-xs font-medium ${
-                          meetingMode === mode.id
-                            ? "bg-carbon-blue text-white"
-                            : "text-carbon-blue/65 hover:bg-carbon-blue/[0.04]"
-                        }`}
-                      >
-                        {mode.label}
-                      </button>
-                    ))}
+                <div className="space-y-2 border border-carbon-blue/10 bg-carbon-blue/[0.015] px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={LABEL}>Scheduling mode</span>
+                    <div className="inline-flex border border-carbon-blue/12 bg-white">
+                      {(
+                        [
+                          { id: "fixed", label: "Fixed time" },
+                          { id: "propose_slots", label: "Propose times to client (FindTime)" },
+                        ] as const
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => {
+                            setMeetingMode(mode.id);
+                            if (mode.id === "propose_slots" && proposedSlots.length === 0) {
+                              findMutualTimes();
+                            }
+                          }}
+                          className={`px-3 py-1.5 text-xs font-medium ${
+                            meetingMode === mode.id
+                              ? "bg-carbon-blue text-white"
+                              : "text-carbon-blue/65 hover:bg-carbon-blue/[0.04]"
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+                  {meetingMode === "fixed" ? (
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-carbon-blue/80">
+                      <input
+                        type="checkbox"
+                        checked={sendCalendarInvite}
+                        onChange={(e) => setSendCalendarInvite(e.target.checked)}
+                        className="size-3.5 accent-upcycle-orange"
+                      />
+                      Also create Outlook / Teams calendar invite for attendees
+                    </label>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1564,7 +1614,9 @@ function ActivityForm({
                   ? "Save"
                   : isEvent
                     ? "Add to calendar"
-                    : "Plan"}
+                    : isMeeting && sendCalendarInvite
+                      ? "Schedule & send invite"
+                      : "Plan"}
           </button>
         </footer>
       </div>

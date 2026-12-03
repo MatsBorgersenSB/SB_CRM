@@ -202,22 +202,38 @@ function buildBlockingProgress(activity: Activity, pipelines: PipelineRow[]): st
   return "No active blocker — act before attention decays.";
 }
 
+function cleanNextActionText(raw: string): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (!collapsed) return "";
+  // Guard against mail snippets sliced mid-word (e.g. "rewer's Spent Yeast.Would you...").
+  const spaced = collapsed.replace(/([.!?])([A-Z])/g, "$1 $2");
+  return spaced;
+}
+
 function buildRecommendedAction(activity: Activity): string {
-  if (activity.NextAction?.trim()) return activity.NextAction.trim();
+  if (activity.ActionStatus === "Completed" || activity.ActionStatus === "Cancelled") {
+    const decision = activity.KeyDecisions?.[0]?.trim();
+    if (decision) return decision;
+    if (activity.ActionOutcome?.trim()) return `Outcome: ${activity.ActionOutcome.trim()}`;
+    return "";
+  }
+
+  const cleanedNext = cleanNextActionText(activity.NextAction ?? "");
+  if (cleanedNext) return cleanedNext;
 
   if (isFollowUpOverdue(activity)) {
-    return "Complete the overdue commitment or reschedule with the customer immediately.";
+    return "Complete the overdue commitment or reschedule with the customer.";
   }
 
   if (activity.ActionStatus === "Waiting") {
-    return "Follow up to unblock — confirm status and define the next commitment.";
+    return "Follow up to unblock and confirm the next commitment.";
   }
 
   if (isExecutionStatus(activity.ActionStatus)) {
-    return "Capture the outcome and define the next customer touchpoint.";
+    return "Capture the outcome and define the next step.";
   }
 
-  return "Define and schedule the next customer engagement.";
+  return "";
 }
 
 function toFocusItem(activity: Activity, pipelines: PipelineRow[]): ActivityFocusItem {

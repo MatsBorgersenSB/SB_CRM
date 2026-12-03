@@ -6,7 +6,7 @@ import { EmailMessageActions } from "@/components/emails/email-message-actions";
 import type { EmailMessageIntelligenceDto } from "@/lib/email-intelligence-data";
 import { isInternalEmail } from "@/lib/domain-rules";
 import type { MailClearItem } from "@/lib/mail-clear-queue";
-import { outlookComposeUrl } from "@/lib/outlook-compose-link";
+import { openOutlookDraft } from "@/components/opportunities/draft-in-outlook-button";
 import { leadMessageOf, type MailThread } from "@/lib/mail-triage";
 import { company360Href } from "@/types/company-360";
 import { contact360Href } from "@/types/relationship-navigation";
@@ -174,12 +174,27 @@ export function MailClearLoop({
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
           {current.primaryAction === "resend" && resendTo ? (
-            <a
-              href={outlookComposeUrl({ to: resendTo, subject: current.subject })}
-              className="inline-flex items-center border border-upcycle-orange bg-upcycle-orange px-3.5 py-2 text-[13px] font-semibold text-white hover:opacity-90"
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                void openOutlookDraft(
+                  {
+                    toEmail: resendTo,
+                    subject: current.subject,
+                    bodyHtml: "<p></p>",
+                    opportunityId: dealMessage?.opportunityId ?? undefined,
+                    projectId: projectMessage?.projectId ?? undefined,
+                    contactId: contactId ?? undefined,
+                    conversationId: thread.conversationId,
+                  },
+                  role,
+                );
+              }}
+              className="inline-flex items-center border border-upcycle-orange bg-upcycle-orange px-3.5 py-2 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
             >
               Resend
-            </a>
+            </button>
           ) : null}
 
           {current.primaryAction === "check_contact" && contactId ? (
@@ -199,6 +214,7 @@ export function MailClearLoop({
               contactId={contactId}
               contactName={withContact?.contactName ?? null}
               contactPhone={withContact?.contactPhone ?? null}
+              conversationId={thread.conversationId}
               opportunityId={dealMessage?.opportunityId ?? undefined}
               opportunityName={dealMessage?.opportunityName ?? null}
               projectId={projectMessage?.projectId ?? undefined}

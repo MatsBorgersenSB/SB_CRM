@@ -115,6 +115,52 @@ export async function listMailboxEventsAround(
   }
 }
 
+export async function listMailboxEventsInRange(
+  startIso: string,
+  endIso: string,
+  top = 100,
+): Promise<{ connected: boolean; events: GraphCalendarEvent[] }> {
+  const oid = await getSessionAzureOid().catch(() => undefined);
+  const token = await getActiveM365AccessToken(oid);
+  if (!token?.accessToken) return { connected: false, events: [] };
+
+  const select = [
+    "id",
+    "subject",
+    "start",
+    "end",
+    "webLink",
+    "isOnlineMeeting",
+    "onlineMeeting",
+    "onlineMeetingUrl",
+    "attendees",
+    "location",
+    "bodyPreview",
+  ].join(",");
+  const path =
+    `/me/calendarView?startDateTime=${encodeURIComponent(startIso)}` +
+    `&endDateTime=${encodeURIComponent(endIso)}` +
+    `&$select=${select}&$top=${Math.min(Math.max(top, 1), 200)}&$orderby=start/dateTime`;
+
+  try {
+    const payload = await graphRequest<{ value?: GraphCalendarEvent[] }>(
+      token.accessToken,
+      path,
+      { headers: { Prefer: 'outlook.timezone="UTC"' } },
+    );
+    return {
+      connected: true,
+      events: (payload.value ?? []).filter((row) => Boolean(row?.id)),
+    };
+  } catch (error) {
+    console.warn(
+      "[calendar-events] calendarView range failed:",
+      error instanceof Error ? error.message : error,
+    );
+    return { connected: false, events: [] };
+  }
+}
+
 export async function getMailboxEventById(
   eventId: string,
 ): Promise<GraphCalendarEvent | null> {

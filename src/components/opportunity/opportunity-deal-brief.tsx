@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ColleagueDirectedNote } from "@/components/collaboration/colleague-directed-note";
+import { MailComposeModal, type MailComposePreset } from "@/components/emails/mail-compose-modal";
 import {
   type BriefRow,
   type DealBrief,
@@ -169,7 +170,17 @@ export function OpportunityDealBriefHero({
           onAnswerNow={onAnswerNow}
           development={development}
           pillarCounterparties={pillarCounterparties}
-          outlookDraftHref={nextDraft?.outlookWebHref}
+          outlookDraftPreset={
+            nextDraft
+              ? {
+                  subject: nextDraft.emailSubject,
+                  body: nextDraft.emailBody,
+                  projectId: projectId ?? null,
+                  companyId: nextCounterparty?.companyId ?? null,
+                  contactId: nextCounterparty?.stakeholderContactId ?? null,
+                }
+              : null
+          }
           outlookDraftLabel={
             nextCounterparty?.companyName
               ? `Email ${nextCounterparty.companyName} in Outlook`
@@ -226,7 +237,7 @@ function BriefColumn({
   onAnswerNow,
   development = false,
   pillarCounterparties,
-  outlookDraftHref,
+  outlookDraftPreset,
   outlookDraftLabel,
   askTeammate = null,
 }: {
@@ -235,7 +246,7 @@ function BriefColumn({
   onAnswerNow?: (fieldId: string) => void;
   development?: boolean;
   pillarCounterparties?: Partial<Record<UnderstandingFieldId, PillarCounterpartyBinding>>;
-  outlookDraftHref?: string;
+  outlookDraftPreset?: MailComposePreset | null;
   outlookDraftLabel?: string;
   askTeammate?: {
     projectId: string;
@@ -245,6 +256,7 @@ function BriefColumn({
   } | null;
 }) {
   const [open, setOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
   const boundParty =
     row.fieldId && pillarCounterparties
       ? pillarCounterparties[row.fieldId as UnderstandingFieldId]
@@ -347,15 +359,21 @@ function BriefColumn({
             defaultLinkUrl={`/projects/${encodeURIComponent(askTeammate.projectId)}?view=understanding`}
           />
         ) : null}
-        {outlookDraftHref ? (
-          <a
-            href={outlookDraftHref}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-          >
-            {outlookDraftLabel ?? "Prepare email in Outlook"}
-          </a>
+        {outlookDraftPreset ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setComposeOpen(true)}
+              className="inline-flex rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              {outlookDraftLabel ?? "Prepare email in Outlook"}
+            </button>
+            <MailComposeModal
+              open={composeOpen}
+              onClose={() => setComposeOpen(false)}
+              preset={outlookDraftPreset}
+            />
+          </>
         ) : null}
         {row.why ? (
           <button

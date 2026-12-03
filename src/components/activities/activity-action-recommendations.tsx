@@ -16,7 +16,8 @@ import {
   buildActivityActionRecommendationsForType,
 } from "@/lib/activity-action-recommendations";
 import { SmartAssistConfidenceLabel } from "@/components/smartassist/smartassist-intelligence-display";
-import { m365ComposeHref, telHref } from "@/lib/compose-actions";
+import { DraftInOutlookButton } from "@/components/opportunities/draft-in-outlook-button";
+import { telHref } from "@/lib/compose-actions";
 import { formatSmartAssistMeetingForCompose } from "@/lib/smartassist-meeting-engine";
 import { SmartAssistMeetingDisplay } from "@/components/smartassist/smartassist-meeting-display";
 import { stashSmartAssistPrefill } from "@/lib/smart-assist-prefill";
@@ -111,8 +112,15 @@ export function ActivityActionRecommendationsPanel({
       </p>
 
       <div className="mt-6">
-        {renderArtifact(recommendations, activity, handleCreateFollowUp, handleCloseActivity, closing, () =>
-          router.refresh(),
+        {renderArtifact(
+          recommendations,
+          activity,
+          companies,
+          pipelines,
+          handleCreateFollowUp,
+          handleCloseActivity,
+          closing,
+          () => router.refresh(),
         )}
       </div>
 
@@ -162,11 +170,42 @@ function AssistRow({ label, value }: { label: string; value: string }) {
 function renderArtifact(
   recommendations: ReturnType<typeof buildActivityActionRecommendations>,
   activity: Activity,
+  companies: Company[],
+  pipelines: PipelineRow[],
   onCreateFollowUp: () => void,
   onCloseActivity: () => void,
   closing: boolean,
   onScheduled: () => void,
 ) {
+  const matchedActivityCompany = activity.Company
+    ? companies.find(
+        (c) =>
+          c.Title === activity.Company?.Title ||
+          c.CompanyID === activity.Company?.Title,
+      )
+    : undefined;
+  const matchedActivityDeal = activity.Deal
+    ? pipelines.find(
+        (p) =>
+          p.assetName === activity.Deal?.Title ||
+          p.id === activity.Deal?.Title,
+      )
+    : undefined;
+  let matchedActivityContact = undefined;
+  if (activity.Contact) {
+    for (const c of companies) {
+      const hit = c.contacts.find(
+        (ct) =>
+          ct.Title === activity.Contact?.Title ||
+          ct.ContactID === activity.Contact?.Title,
+      );
+      if (hit) {
+        matchedActivityContact = hit;
+        break;
+      }
+    }
+  }
+
   if (recommendations.email) {
     const { email } = recommendations;
     return (
@@ -179,10 +218,16 @@ function renderArtifact(
             {email.body}
           </pre>
         </div>
-        <ActionButton
-          href={m365ComposeHref(email.to, email.subject, email.body)}
-          external
+        <DraftInOutlookButton
+          toEmail={email.to}
+          subject={email.subject}
+          bodyHtml={email.body.replace(/\n/g, "<br/>")}
+          opportunityId={matchedActivityDeal?.id}
+          projectId={activity.ProjectId ?? undefined}
+          companyId={matchedActivityCompany?.CompanyID}
+          contactId={matchedActivityContact?.ContactID}
           label="Create Outlook Draft"
+          className={actionButtonClass}
         />
       </div>
     );
@@ -249,10 +294,16 @@ function renderArtifact(
         <pre className={`whitespace-pre-wrap font-sans text-[13px] leading-relaxed text-carbon-blue/75`}>
           {escalation.body}
         </pre>
-        <ActionButton
-          href={m365ComposeHref(escalation.to, escalation.subject, escalation.body)}
-          external
+        <DraftInOutlookButton
+          toEmail={escalation.to}
+          subject={escalation.subject}
+          bodyHtml={escalation.body.replace(/\n/g, "<br/>")}
+          opportunityId={matchedActivityDeal?.id}
+          projectId={activity.ProjectId ?? undefined}
+          companyId={matchedActivityCompany?.CompanyID}
+          contactId={matchedActivityContact?.ContactID}
           label="Escalate via Outlook"
+          className={actionButtonClass}
         />
       </div>
     );

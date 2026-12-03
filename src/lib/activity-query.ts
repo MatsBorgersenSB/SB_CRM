@@ -34,6 +34,7 @@ import {
 export type ActivityScope =
   | "all"
   | "focus"
+  | "upcoming"
   | "my_work"
   | "all_open"
   | "completed";
@@ -45,13 +46,18 @@ export const ACTIVITY_SCOPES: ReadonlyArray<{
 }> = [
   {
     id: "all",
-    label: "All Activities",
-    description: "Every activity — open, completed, and cancelled.",
+    label: "All",
+    description: "Every activity — open, upcoming, completed, and cancelled.",
   },
   {
     id: "focus",
     label: "Focus",
     description: "Open activities needing attention, overdue, or blocked.",
+  },
+  {
+    id: "upcoming",
+    label: "Upcoming",
+    description: "Scheduled meetings, calls, and events from today onward.",
   },
   {
     id: "my_work",
@@ -359,12 +365,18 @@ function matchesScope(
   row: ActivityReviewRow,
   scope: ActivityScope,
   colleague: ColleagueIdentity | null,
+  now = new Date(),
 ): boolean {
   switch (scope) {
     case "all":
       return true;
     case "all_open":
       return isActiveStatus(row.activity.ActionStatus);
+    case "upcoming": {
+      if (!isActiveStatus(row.activity.ActionStatus)) return false;
+      const todayMs = startOfDay(now).getTime();
+      return row.activityDateMs >= todayMs;
+    }
     case "completed":
       return row.isCompleted || row.isCancelled;
     case "focus":
@@ -595,7 +607,7 @@ export function filterActivityReviewRows(
     : undefined;
 
   return rows.filter((row) => {
-    if (!matchesScope(row, state.scope, colleague)) return false;
+    if (!matchesScope(row, state.scope, colleague, now)) return false;
 
     if (state.types.length > 0 && !state.types.includes(row.activity.ActivityType)) {
       return false;
@@ -659,6 +671,8 @@ export function defaultSortForScope(scope: ActivityScope): ActivitySort {
   switch (scope) {
     case "focus":
       return { key: "attention", dir: "desc" };
+    case "upcoming":
+      return { key: "activityDate", dir: "asc" };
     case "my_work":
       return { key: "dueDate", dir: "asc" };
     case "all":
@@ -799,14 +813,16 @@ export function computeScopeCounts(
   rows: ActivityReviewRow[],
   currentUserName?: string,
   userScope?: ActivityUserScope,
+  now = new Date(),
 ): Record<ActivityScope, number> {
   const colleague = toColleagueScope(currentUserName, userScope);
   return {
     all: rows.length,
-    focus: rows.filter((r) => matchesScope(r, "focus", colleague)).length,
-    my_work: rows.filter((r) => matchesScope(r, "my_work", colleague)).length,
-    all_open: rows.filter((r) => matchesScope(r, "all_open", colleague)).length,
-    completed: rows.filter((r) => matchesScope(r, "completed", colleague)).length,
+    focus: rows.filter((r) => matchesScope(r, "focus", colleague, now)).length,
+    upcoming: rows.filter((r) => matchesScope(r, "upcoming", colleague, now)).length,
+    my_work: rows.filter((r) => matchesScope(r, "my_work", colleague, now)).length,
+    all_open: rows.filter((r) => matchesScope(r, "all_open", colleague, now)).length,
+    completed: rows.filter((r) => matchesScope(r, "completed", colleague, now)).length,
   };
 }
 
@@ -815,6 +831,8 @@ export function normalizeLegacyViewPatch(view: string): Partial<ActivityQuerySta
   switch (view) {
     case "all":
       return { scope: "all" };
+    case "upcoming":
+      return { scope: "upcoming" };
     case "focus":
     case "attention":
     case "needs_attention":

@@ -6,6 +6,7 @@ import type { Activity, ActivityFilters } from "@/types/activity";
 import { EMPTY_ACTIVITY_FILTERS } from "@/types/activity";
 
 export type ActivityDateGroup =
+  | "Upcoming"
   | "Today"
   | "Yesterday"
   | "Last 7 Days"
@@ -73,6 +74,7 @@ export function getActivityDateGroup(value: string): ActivityDateGroup {
   const now = startOfDay(new Date());
   const diffDays = Math.floor((now.getTime() - date.getTime()) / 86_400_000);
 
+  if (diffDays < 0) return "Upcoming";
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
   if (diffDays <= 7) return "Last 7 Days";
@@ -81,6 +83,7 @@ export function getActivityDateGroup(value: string): ActivityDateGroup {
 }
 
 const GROUP_ORDER: ActivityDateGroup[] = [
+  "Upcoming",
   "Today",
   "Yesterday",
   "Last 7 Days",
@@ -134,26 +137,171 @@ function contactDisplayNameFromParts(firstName: string, lastName: string): strin
   return `${firstName} ${lastName}`.trim();
 }
 
-/** Match activities linked by ContactID, SharePoint id, or display name. */
+function contactNameCandidates(
+  contact?: Pick<Contact, "FirstName" | "LastName" | "Title" | "id">,
+): string[] {
+  if (!contact) return [];
+  const names = new Set<string>();
+  const title = contact.Title?.trim();
+  const full = contactDisplayNameFromParts(contact.FirstName, contact.LastName);
+  if (title) names.add(title.toLowerCase());
+  if (full) names.add(full.toLowerCase());
+  return [...names];
+}
+
+function labelMatchesContact(
+  raw: string | undefined,
+  contactId: string,
+  contact?: Pick<Contact, "FirstName" | "LastName" | "Title" | "id">,
+  nameCandidates?: string[],
+): boolean {
+  const value = raw?.trim() ?? "";
+  if (!value) return false;
+  if (value === contactId) return true;
+  if (contact && String(contact.id) === value) return true;
+  if (value.includes(contactId)) return true;
+  const lower = value.toLowerCase();
+  const names = nameCandidates ?? contactNameCandidates(contact);
+  return names.includes(lower);
+}
+
+/** Match activities linked by primary Contact, Stakeholders, or LinkedContacts. */
 export function activityMatchesContact(
   activity: Activity,
   contactId: string,
   contact?: Pick<Contact, "FirstName" | "LastName" | "Title" | "id">,
 ): boolean {
-  const contactTitle = activity.Contact?.Title?.trim() ?? "";
-  if (!contactTitle) return false;
+  const names = contactNameCandidates(contact);
 
-  if (contactTitle === contactId) return true;
-  if (contact && String(contact.id) === contactTitle) return true;
-
-  if (contact) {
-    const displayName = contact.Title || contactDisplayNameFromParts(contact.FirstName, contact.LastName);
-    if (contactTitle === displayName) return true;
+  if (labelMatchesContact(activity.Contact?.Title, contactId, contact, names)) {
+    return true;
   }
 
-  if (contactTitle.includes(contactId)) return true;
+  for (const person of activity.Stakeholders ?? []) {
+    if (person.contactId?.trim() && labelMatchesContact(person.contactId, contactId, contact, names)) {
+      return true;
+    }
+    if (labelMatchesContact(person.name, contactId, contact, names)) {
+      return true;
+    }
+  }
+
+  for (const linked of activity.LinkedContacts ?? []) {
+    if (contact && linked.Id > 0 && linked.Id === contact.id) return true;
+    if (labelMatchesContact(linked.Title, contactId, contact, names)) {
+      return true;
+    }
+  }
 
   return false;
+}
+
+export type EntityActivityBuckets = {
+  openTasks: Activity[];
+  upcoming: Activity[];
+  completed: Activity[];
+  overdueCount: number;
+  nextUpcoming: Activity | null;
+};
+
+const SCHEDULED_ACTIVITY_TYPES: ReadonlySet<Activity["ActivityType"]> = new Set([
+  "Meeting",
+  "Teams Meeting",
+  "Site Visit",
+  "Commercial Review",
+  "Technical Review",
+  "Tradeshow",
+  "Seminar",
+]);
+
+function activityTimestampMs(value: string | undefined): number {
+  if (!value) return Number.NaN;
+  const ms = parseActivityDate(value).getTime();
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+/**
+ * Partition an entity's activities for instant Contact/Company 360 overview:
+ * - openTasks: open Tasks, open follow-up commitments, and overdue/active unscheduled items
+ * - upcoming: active scheduled meetings/visits/events from today onward (soonest first)
+ * - completed: completed or cancelled interactions (newest first)
+ */
+export function partitionEntityActivities(
+  activities: Activity[],
+  now = new Date(),
+): EntityActivityBuckets {
+  const todayStartMs = startOfDay(now).getTime();
+  const openTasks: Activity[] = [];
+  const upcoming: Activity[] = [];
+  const completed: Activity[] = [];
+
+  for (const activity of activities) {
+    if (activity.ActionStatus === "Completed" || activity.ActionStatus === "Cancelled") {
+      completed.push(activity);
+      continue;
+    }
+
+    const startMs = activityTimestampMs(activity.ActivityDate);
+    const isScheduledType = SCHEDULED_ACTIVITY_TYPES.has(activity.ActivityType);
+    const isFutureOrToday = Number.isFinite(startMs) && startMs >= todayStartMs;
+
+    if (isScheduledType && isFutureOrToday) {
+      upcoming.push(activity);
+      if (activity.ActionRequired && activity.NextAction?.trim()) {
+        openTasks.push(activity);
+      }
+      continue;
+    }
+
+    if (activity.ActivityType !== "Task" && isFutureOrToday && !activity.ActionRequired) {
+      upcoming.push(activity);
+      continue;
+    }
+
+    openTasks.push(activity);
+  }
+
+  openTasks.sort((a, b) => {
+    const aOverdue = isFollowUpOverdue(a) ? 0 : 1;
+    const bOverdue = isFollowUpOverdue(b) ? 0 : 1;
+    if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+    const aDue = activityTimestampMs(a.NextActionDate || a.ActivityDate);
+    const bDue = activityTimestampMs(b.NextActionDate || b.ActivityDate);
+    if (Number.isFinite(aDue) && Number.isFinite(bDue) && aDue !== bDue) {
+      return aDue - bDue;
+    }
+    return activityTimestampMs(b.ActivityDate) - activityTimestampMs(a.ActivityDate);
+  });
+
+  upcoming.sort((a, b) => {
+    const aMs = activityTimestampMs(a.ActivityDate);
+    const bMs = activityTimestampMs(b.ActivityDate);
+    if (!Number.isFinite(aMs)) return 1;
+    if (!Number.isFinite(bMs)) return -1;
+    return aMs - bMs;
+  });
+
+  completed.sort((a, b) => {
+    const aMs = activityTimestampMs(a.ActivityDate);
+    const bMs = activityTimestampMs(b.ActivityDate);
+    if (!Number.isFinite(aMs)) return 1;
+    if (!Number.isFinite(bMs)) return -1;
+    return bMs - aMs;
+  });
+
+  const overdueCount = openTasks.filter((item) => {
+    if (isFollowUpOverdue(item)) return true;
+    const ms = activityTimestampMs(item.NextActionDate || item.ActivityDate);
+    return Number.isFinite(ms) && ms < todayStartMs;
+  }).length;
+
+  return {
+    openTasks,
+    upcoming,
+    completed,
+    overdueCount,
+    nextUpcoming: upcoming[0] ?? null,
+  };
 }
 
 /**

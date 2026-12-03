@@ -20,6 +20,7 @@ import {
   formatArchetypeLabel,
 } from "@/lib/fel-mass-energy-engine";
 import { CompanyLink, ContactLink } from "@/components/relationship/relationship-links";
+import { MailComposeModal } from "@/components/emails/mail-compose-modal";
 import {
   confirmedFindingClaimsForField,
   proposedFindingClaimsForField,
@@ -470,6 +471,7 @@ function UnderstandingFieldRow({
   const [editing, setEditing] = useState(focused && !readOnly);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mailComposeOpen, setMailComposeOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -726,20 +728,13 @@ function UnderstandingFieldRow({
 
               {executionDraft && (category !== "known" || stillOpen) ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={executionDraft.outlookWebHref}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => setMailComposeOpen(true)}
                     className="inline-flex items-center rounded border border-upcycle-orange/35 bg-upcycle-orange/[0.06] px-2.5 py-1 text-[11px] font-semibold text-upcycle-orange transition-colors hover:bg-upcycle-orange/12"
                   >
                     Prepare email in Outlook
-                  </a>
-                  <a
-                    href={executionDraft.mailtoHref}
-                    className="inline-flex items-center rounded border border-carbon-blue/15 bg-white px-2 py-1 text-[11px] font-medium text-carbon-blue/75 hover:border-carbon-blue/30 hover:text-carbon-blue"
-                  >
-                    Mail app
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -754,6 +749,25 @@ function UnderstandingFieldRow({
                   >
                     {copiedBrief ? "Copied" : "Copy brief"}
                   </button>
+                  <MailComposeModal
+                    open={mailComposeOpen}
+                    onClose={() => setMailComposeOpen(false)}
+                    preset={{
+                      subject: executionDraft.emailSubject,
+                      body: executionDraft.emailBody,
+                      opportunityId: pipeline.id?.startsWith("PROJ-")
+                        ? null
+                        : pipeline.id || null,
+                      projectId: pipeline.id?.startsWith("PROJ-")
+                        ? pipeline.id
+                        : null,
+                      companyId:
+                        counterparty?.companyId ??
+                        pipeline.linkedCompanyIds?.[0] ??
+                        null,
+                      contactId: counterparty?.stakeholderContactId ?? null,
+                    }}
+                  />
                 </div>
               ) : null}
             </div>

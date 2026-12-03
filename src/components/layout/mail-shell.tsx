@@ -40,7 +40,8 @@ import {
   type MailThread,
   type MailView,
 } from "@/lib/mail-triage";
-import { outlookComposeUrl } from "@/lib/outlook-compose-link";
+import { MailComposeModal } from "@/components/emails/mail-compose-modal";
+import { EMAILS_REFRESH_EVENT } from "@/lib/mail-creation-helpers";
 import type { UserRole } from "@/types/auth";
 import type { FilterSummaryChip } from "@/types/workspace-filters";
 
@@ -169,6 +170,13 @@ export function MailShell({
 
   // Task from a mail. Companies and deals are only fetched the first time one is opened.
   const [activityPreset, setActivityPreset] = useState<Partial<CreateActivityInput> | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
+
+  useEffect(() => {
+    const onRefresh = () => router.refresh();
+    window.addEventListener(EMAILS_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(EMAILS_REFRESH_EVENT, onRefresh);
+  }, [router]);
   const [activityCompanies, setActivityCompanies] = useState<Company[] | null>(null);
   const [activityPipelines, setActivityPipelines] = useState<PipelineRow[] | null>(null);
 
@@ -577,13 +585,14 @@ export function MailShell({
                 />
                 {syncingMailbox ? "Syncing Outlook…" : "Sync Outlook"}
               </button>
-              <a
-                href={outlookComposeUrl()}
+              <button
+                type="button"
+                onClick={() => setComposeOpen(true)}
                 className="inline-flex items-center gap-2 border border-upcycle-orange bg-upcycle-orange px-4 py-2 text-[13px] font-semibold text-white hover:bg-upcycle-orange/90"
               >
                 <PenSquare className="size-4" aria-hidden />
                 New mail
-              </a>
+              </button>
             </div>
           </section>
 
@@ -738,6 +747,25 @@ export function MailShell({
         preset={activityPreset ?? undefined}
         defaultOwner={user}
         assignableUsers={assignableUsers}
+      />
+      <MailComposeModal
+        open={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        role={role}
+        onCreated={(res) => {
+          const targets: string[] = [];
+          if (res.linked?.opportunityName) targets.push(res.linked.opportunityName);
+          if (res.linked?.projectName) targets.push(res.linked.projectName);
+          if (res.linked?.companies?.length) {
+            targets.push(res.linked.companies.map((c) => c.name).join(", "));
+          }
+          setNotice(
+            targets.length > 0
+              ? `Mail logged & opened in Outlook (${targets.join(" · ")}).`
+              : "Mail logged & opened in Outlook.",
+          );
+          router.refresh();
+        }}
       />
     </WorkspaceChrome>
   );

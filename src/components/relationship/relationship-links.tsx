@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import type { CommercialPackage } from "@/types/commercial-package";
 import {
@@ -13,11 +14,9 @@ import {
 } from "@/types/relationship-navigation";
 import {
   copyTextToClipboard,
-  m365ComposeHref,
-  mailtoHref,
-  outlookComposeHref,
   telHref,
 } from "@/lib/compose-actions";
+import { MailComposeModal } from "@/components/emails/mail-compose-modal";
 import { ActionMenu, ActionMenuItem } from "@/components/relationship/action-menu";
 import { IconLabel, SmartCRMIcon } from "@/components/ui/smartcrm-icon";
 
@@ -167,47 +166,64 @@ export function CommercialPackageLink({
 export function EmailActionMenu({
   email,
   subject,
+  opportunityId,
+  projectId,
+  companyId,
+  contactId,
   className = "",
   showIcon = true,
 }: {
   email: string;
   subject?: string;
+  opportunityId?: string;
+  projectId?: string;
+  companyId?: string;
+  contactId?: string;
   className?: string;
   showIcon?: boolean;
 }) {
+  const [composeOpen, setComposeOpen] = useState(false);
   const trimmed = email.trim();
   if (!trimmed) return null;
 
   return (
-    <ActionMenu
-      label={
-        showIcon ? (
-          <IconLabel icon="email" className="font-inherit">
-            {trimmed}
-          </IconLabel>
-        ) : (
-          <span className="block min-w-0 truncate">{trimmed}</span>
-        )
-      }
-      className={className}
-    >
-      <ActionMenuItem href={outlookComposeHref(trimmed, subject)} external>
-        <IconLabel icon="email">Compose in Outlook</IconLabel>
-      </ActionMenuItem>
-      <ActionMenuItem href={m365ComposeHref(trimmed, subject)} external>
-        <IconLabel icon="email">Compose in Microsoft 365</IconLabel>
-      </ActionMenuItem>
-      <ActionMenuItem href={mailtoHref(trimmed, subject)}>
-        <IconLabel icon="email">Open mail app</IconLabel>
-      </ActionMenuItem>
-      <ActionMenuItem
-        onClick={() => {
-          void copyTextToClipboard(trimmed);
-        }}
+    <>
+      <ActionMenu
+        label={
+          showIcon ? (
+            <IconLabel icon="email" className="font-inherit">
+              {trimmed}
+            </IconLabel>
+          ) : (
+            <span className="block min-w-0 truncate">{trimmed}</span>
+          )
+        }
+        className={className}
       >
-        Copy email
-      </ActionMenuItem>
-    </ActionMenu>
+        <ActionMenuItem onClick={() => setComposeOpen(true)}>
+          <IconLabel icon="email">New mail (logged in SmartCRM)</IconLabel>
+        </ActionMenuItem>
+        <ActionMenuItem
+          onClick={() => {
+            void copyTextToClipboard(trimmed);
+          }}
+        >
+          Copy email
+        </ActionMenuItem>
+      </ActionMenu>
+      <MailComposeModal
+        open={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        preset={{
+          toEmail: trimmed,
+          subject,
+          opportunityId: opportunityId ?? null,
+          projectId: projectId ?? null,
+          companyId: companyId ?? null,
+          contactId: contactId ?? null,
+        }}
+      />
+    </>
   );
 }
 

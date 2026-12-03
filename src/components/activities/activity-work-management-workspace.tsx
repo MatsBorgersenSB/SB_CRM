@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CalendarDays, Plus } from "lucide-react";
+import { ActivityAgendaView } from "@/components/activities/activity-agenda-view";
+import { ActivityBoardView } from "@/components/activities/activity-board-view";
 import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
 import { ActivityIntelligentTable } from "@/components/activities/activity-intelligent-table";
 import { ActivityQuickPeekDrawer } from "@/components/activities/activity-quick-peek-drawer";
@@ -82,7 +84,7 @@ export function ActivityWorkManagementWorkspace({
   assignableUsers?: StandardBioUserRecord[];
   onActivitiesChange?: () => void;
   syncedMail?: SyncedMailSummary;
-  displayMode?: "work" | "timeline";
+  displayMode?: "work" | "agenda" | "board" | "timeline";
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -520,6 +522,20 @@ export function ActivityWorkManagementWorkspace({
                   emptyMessage="No activities match the current filters."
                 />
               </div>
+            ) : displayMode === "agenda" ? (
+              <ActivityAgendaView
+                rows={filteredRows}
+                selectedActivityId={selectedActivityId}
+                onSelect={(activityId) => setSelectedActivityId(activityId)}
+                onToggleComplete={handleToggleComplete}
+              />
+            ) : displayMode === "board" ? (
+              <ActivityBoardView
+                rows={filteredRows}
+                selectedActivityId={selectedActivityId}
+                onSelect={(activityId) => setSelectedActivityId(activityId)}
+                onStatusChange={handleStatusChange}
+              />
             ) : (
               <ActivityIntelligentTable
                 rows={filteredRows}

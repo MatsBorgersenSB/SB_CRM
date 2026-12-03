@@ -28,6 +28,10 @@ import {
 } from "@/lib/email-sentiment";
 import { notifyInboundMail } from "@/lib/notifications/living-signals";
 import { ensureMailInboxSubscription } from "@/lib/m365/mail-inbox-subscription";
+import {
+  doesSentMessageMatchLoggedDraft,
+  SMARTCRM_COMPOSE_ID_PREFIX,
+} from "@/lib/mail-creation-helpers";
 
 export type MailSyncIntegrationResult = {
   integrationId: string;
@@ -509,7 +513,7 @@ async function upsertGraphMessage(input: {
     deletedAtInSource: null as Date | null,
   };
 
-  const existing = await prisma.emailMessageRecord.findUnique({
+  let existing = await prisma.emailMessageRecord.findUnique({
     where: { externalMessageId },
     select: {
       id: true,
@@ -519,6 +523,67 @@ async function upsertGraphMessage(input: {
       m365CategoryName: true,
     },
   });
+
+  // Reconcile a SmartCRM-logged draft/compose placeholder when Outlook moves it to SentItems
+  // (Exchange assigns a new Graph message id on send while keeping conversationId).
+  let reconciledDraft = false;
+  if (!existing && isOutbound) {
+    const candidateDrafts = await prisma.emailMessageRecord
+      .findMany({
+        where: {
+          isOutbound: true,
+          isDeletedInSource: false,
+          OR: [
+            {
+              conversationId,
+              webLink: { contains: "/mail/deeplink/compose/" },
+            },
+            {
+              externalMessageId: { startsWith: SMARTCRM_COMPOSE_ID_PREFIX },
+            },
+          ],
+        },
+        select: {
+          id: true,
+          externalMessageId: true,
+          conversationId: true,
+          webLink: true,
+          subject: true,
+          recipientEmails: true,
+          sentAt: true,
+          opportunityId: true,
+          projectId: true,
+          projectName: true,
+          m365CategoryName: true,
+        },
+        orderBy: { sentAt: "desc" },
+        take: 15,
+      })
+      .catch(() => []);
+
+    const matchedDraft = candidateDrafts.find((draft) =>
+      doesSentMessageMatchLoggedDraft({
+        draft,
+        sent: {
+          conversationId,
+          subject: contentData.subject,
+          recipientEmails,
+          sentAt: contentData.sentAt,
+        },
+      }),
+    );
+
+    if (matchedDraft) {
+      existing = {
+        id: matchedDraft.id,
+        opportunityId: matchedDraft.opportunityId,
+        projectId: matchedDraft.projectId,
+        projectName: matchedDraft.projectName,
+        m365CategoryName: matchedDraft.m365CategoryName,
+      };
+      reconciledDraft = true;
+    }
+  }
 
   let recordId: string;
   let linkedOpportunityId: string | null = existing?.opportunityId ?? null;
@@ -532,6 +597,7 @@ async function upsertGraphMessage(input: {
     await prisma.emailMessageRecord.update({
       where: { id: existing.id },
       data: {
+        ...(reconciledDraft ? { externalMessageId } : {}),
         ...contentData,
         ...(contactId ? { contactId } : {}),
       },

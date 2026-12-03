@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import type { AttentionAction, AttentionItem } from "@/types/attention-item";
+import { MailComposeModal } from "@/components/emails/mail-compose-modal";
 import { ActionMenu, ActionMenuItem } from "@/components/relationship/action-menu";
-import { m365ComposeHref, mailtoHref, telHref } from "@/lib/compose-actions";
+import { telHref } from "@/lib/compose-actions";
 import { IconLabel, SmartCRMIcon } from "@/components/ui/smartcrm-icon";
 import type { SmartCRMIconName } from "@/lib/smartcrm-visual-language";
 
@@ -91,6 +93,25 @@ function ActionLabel({ action }: { action: AttentionAction }) {
   );
 }
 
+function buildAttentionMailPreset(
+  email: string,
+  attentionItem?: AttentionItem,
+) {
+  return {
+    toEmail: email,
+    subject: attentionItem?.sourceObjectName || undefined,
+    opportunityId:
+      attentionItem?.objectType === "Opportunity"
+        ? attentionItem.sourceObjectId
+        : null,
+    contactId:
+      attentionItem?.objectType === "Contact"
+        ? attentionItem.sourceObjectId
+        : null,
+    companyId: attentionItem?.companyId || null,
+  };
+}
+
 /** Flat menu entries — no nested ActionMenu (nested portals broke mail link clicks). */
 function AttentionActionEntries({
   action,
@@ -101,6 +122,8 @@ function AttentionActionEntries({
   attentionItem?: AttentionItem;
   onDraftEmail?: (item: AttentionItem) => void;
 }) {
+  const [composeOpen, setComposeOpen] = useState(false);
+
   if (action.kind === "draft_email" && attentionItem && onDraftEmail) {
     return (
       <ActionMenuItem onClick={() => onDraftEmail(attentionItem)}>
@@ -112,16 +135,16 @@ function AttentionActionEntries({
   if (action.kind === "draft_email" && action.email) {
     return (
       <>
-        <ActionMenuItem href={m365ComposeHref(action.email)} external>
+        <ActionMenuItem onClick={() => setComposeOpen(true)}>
           <IconLabel icon="email" iconSize="xs">
-            Outlook Web
+            New mail (logged in SmartCRM)
           </IconLabel>
         </ActionMenuItem>
-        <ActionMenuItem href={mailtoHref(action.email)}>
-          <IconLabel icon="email" iconSize="xs">
-            Default mail app
-          </IconLabel>
-        </ActionMenuItem>
+        <MailComposeModal
+          open={composeOpen}
+          onClose={() => setComposeOpen(false)}
+          preset={buildAttentionMailPreset(action.email, attentionItem)}
+        />
       </>
     );
   }
@@ -149,6 +172,7 @@ function AttentionActionButton({
   compact?: boolean;
   asMenuItem?: boolean;
 }) {
+  const [composeOpen, setComposeOpen] = useState(false);
   const className = asMenuItem
     ? "block w-full px-3 py-1.5 text-left text-[12px] font-medium text-carbon-blue hover:bg-carbon-blue/[0.04]"
     : `inline-flex items-center gap-1 border border-carbon-blue/12 px-2.5 py-1 text-[11px] font-semibold text-carbon-blue transition-colors hover:border-upcycle-orange/30 hover:text-upcycle-orange ${
@@ -166,44 +190,21 @@ function AttentionActionButton({
   }
 
   if (action.kind === "draft_email" && action.email) {
-    if (asMenuItem) {
-      return (
-        <>
-          <a
-            href={m365ComposeHref(action.email)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={className}
-          >
-            <IconLabel icon="email" iconSize="xs">
-              Outlook Web
-            </IconLabel>
-          </a>
-          <a href={mailtoHref(action.email)} className={className}>
-            <IconLabel icon="email" iconSize="xs">
-              Default mail app
-            </IconLabel>
-          </a>
-        </>
-      );
-    }
     return (
-      <ActionMenu
-        label={label}
-        align="right"
-        className="text-[11px] font-semibold text-carbon-blue"
-      >
-        <ActionMenuItem href={m365ComposeHref(action.email)} external>
-          <IconLabel icon="email" iconSize="xs">
-            Outlook Web
-          </IconLabel>
-        </ActionMenuItem>
-        <ActionMenuItem href={mailtoHref(action.email)}>
-          <IconLabel icon="email" iconSize="xs">
-            Default mail app
-          </IconLabel>
-        </ActionMenuItem>
-      </ActionMenu>
+      <>
+        <button
+          type="button"
+          onClick={() => setComposeOpen(true)}
+          className={className}
+        >
+          {label}
+        </button>
+        <MailComposeModal
+          open={composeOpen}
+          onClose={() => setComposeOpen(false)}
+          preset={buildAttentionMailPreset(action.email, attentionItem)}
+        />
+      </>
     );
   }
 

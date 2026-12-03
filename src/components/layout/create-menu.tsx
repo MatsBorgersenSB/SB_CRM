@@ -15,6 +15,7 @@ import {
   Plus,
 } from "lucide-react";
 import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
+import { MailComposeModal } from "@/components/emails/mail-compose-modal";
 import { useAuth } from "@/context/auth-context";
 import {
   activityPresetForPath,
@@ -24,9 +25,7 @@ import {
 } from "@/lib/add-document-intent";
 import { cn } from "@/lib/cn";
 import { markDocumentIntent } from "@/lib/create-document-intent";
-import { outlookMeetingComposeHref } from "@/lib/compose-actions";
-import { outlookComposeUrl } from "@/lib/outlook-compose-link";
-import type { CreateActivityInput } from "@/types/activity";
+import type { Activity, CreateActivityInput } from "@/types/activity";
 import type { Company } from "@/types/company";
 import type { PipelineRow } from "@/types/pipeline";
 
@@ -159,6 +158,7 @@ export function CreateMenu({
   pipelines: pipelinesProp,
   mailTo,
   meetingSubject,
+  onActivityCreated,
 }: {
   showMail?: boolean;
   variant?: "sidebar" | "header";
@@ -168,6 +168,7 @@ export function CreateMenu({
   pipelines?: PipelineRow[];
   mailTo?: string;
   meetingSubject?: string;
+  onActivityCreated?: (created?: Activity) => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -178,6 +179,8 @@ export function CreateMenu({
   const [picking, setPicking] = useState(false);
   const [pendingDoc, setPendingDoc] = useState<DocumentAction | null>(null);
   const [creatingActivity, setCreatingActivity] = useState(false);
+  const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [creatingMail, setCreatingMail] = useState(false);
   const [fetchedCompanies, setFetchedCompanies] = useState<Company[] | null>(null);
   const [fetchedPipelines, setFetchedPipelines] = useState<PipelineRow[] | null>(null);
   const activityCompanies = companiesProp ?? fetchedCompanies;
@@ -186,7 +189,7 @@ export function CreateMenu({
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!creatingActivity) return;
+    if (!creatingActivity && !creatingMeeting) return;
     if (activityCompanies !== null && activityPipelines !== null) return;
     let cancelled = false;
     Promise.all([
@@ -292,14 +295,38 @@ export function CreateMenu({
     }
   };
 
-  const mailHref = mailTo
-    ? `mailto:${mailTo}`
-    : outlookComposeUrl();
-
-  const meetingHref = outlookMeetingComposeHref(
-    mailTo ? [mailTo] : [],
-    meetingSubject ?? "Meeting",
+  const mailPreset = useMemo(
+    () => ({
+      toEmail: mailTo ?? undefined,
+      subject: meetingSubject ? `${meetingSubject}` : undefined,
+      opportunityId:
+        resolvedPreset.Deal && "DealID" in resolvedPreset.Deal
+          ? resolvedPreset.Deal.DealID
+          : null,
+      projectId: resolvedPreset.ProjectId ?? null,
+      companyId:
+        resolvedPreset.Company && "CompanyID" in resolvedPreset.Company
+          ? resolvedPreset.Company.CompanyID
+          : null,
+      contactId:
+        resolvedPreset.Contact && "ContactID" in resolvedPreset.Contact
+          ? resolvedPreset.Contact.ContactID
+          : null,
+    }),
+    [mailTo, meetingSubject, resolvedPreset],
   );
+
+  const activeWizardPreset = useMemo<Partial<CreateActivityInput>>(() => {
+    if (!creatingMeeting) return resolvedPreset;
+    const defaultSubject = meetingSubject
+      ? `${meetingSubject} × Standard Bio`
+      : "";
+    return {
+      ...resolvedPreset,
+      ActivityType: "Teams Meeting",
+      Subject: resolvedPreset.Subject || defaultSubject,
+    };
+  }, [creatingMeeting, meetingSubject, resolvedPreset]);
 
   const triggerClass =
     variant === "sidebar"
@@ -355,20 +382,31 @@ export function CreateMenu({
                   Activity
                 </button>
                 {showMail ? (
-                  <a role="menuitem" href={mailHref} className={itemClass} onClick={() => setOpen(false)}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={itemClass}
+                    onClick={() => {
+                      setOpen(false);
+                      setCreatingMail(true);
+                    }}
+                  >
                     <Mail className="size-3.5 text-upcycle-orange" strokeWidth={2} />
                     Mail
-                  </a>
+                  </button>
                 ) : null}
-                <a
+                <button
+                  type="button"
                   role="menuitem"
-                  href={meetingHref}
                   className={itemClass}
-                  onClick={() => setOpen(false)}
+                  onClick={() => {
+                    setOpen(false);
+                    setCreatingMeeting(true);
+                  }}
                 >
                   <CalendarPlus className="size-3.5 text-upcycle-orange" strokeWidth={2} />
                   Meeting
-                </a>
+                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -473,17 +511,34 @@ export function CreateMenu({
       ) : null}
 
       <ActivityCreateWizard
-        key={presetKey}
-        open={creatingActivity}
-        onClose={() => setCreatingActivity(false)}
-        onCreated={() => {
+        key={`${presetKey}|${creatingMeeting ? "meeting" : "activity"}`}
+        open={creatingActivity || creatingMeeting}
+        onClose={() => {
           setCreatingActivity(false);
+          setCreatingMeeting(false);
+        }}
+        onCreated={(created) => {
+          setCreatingActivity(false);
+          setCreatingMeeting(false);
+          onActivityCreated?.(created);
           router.refresh();
         }}
         companies={activityCompanies ?? []}
         pipelines={activityPipelines ?? []}
-        preset={resolvedPreset}
+        preset={activeWizardPreset}
         defaultOwner={user}
+      />
+
+      <MailComposeModal
+        open={creatingMail}
+        onClose={() => setCreatingMail(false)}
+        preset={mailPreset}
+        companies={companiesProp}
+        pipelines={pipelinesProp}
+        role={user.role}
+        onCreated={() => {
+          router.refresh();
+        }}
       />
     </>
   );

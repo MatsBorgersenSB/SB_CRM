@@ -19,6 +19,10 @@ import {
   mergeComposeRecipientOptions,
   type ComposeRecipientOption,
 } from "@/lib/email-compose-recipients";
+import {
+  EMAILS_REFRESH_EVENT,
+  parseEmailAddressList,
+} from "@/lib/mail-creation-helpers";
 import type { UserRole } from "@/types/auth";
 import type { SentimentGrade } from "@/generated/prisma";
 
@@ -239,8 +243,10 @@ export function EmailIntelligence({
     resetFilters,
   } = useMailSmartFilters({ domainFilter: "all" });
   const [composeTo, setComposeTo] = useState("");
+  const [composeCc, setComposeCc] = useState("");
   const [composeSubject, setComposeSubject] = useState("");
   const [composeOpen, setComposeOpen] = useState(false);
+  const [composeNotice, setComposeNotice] = useState<string | null>(null);
   const [projectRecipients, setProjectRecipients] = useState<ComposeRecipientOption[]>(
     [],
   );
@@ -294,6 +300,14 @@ export function EmailIntelligence({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- load initial threads on mount
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      void load();
+    };
+    window.addEventListener(EMAILS_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(EMAILS_REFRESH_EVENT, onRefresh);
   }, [load]);
 
   useEffect(() => {
@@ -472,28 +486,31 @@ export function EmailIntelligence({
             Decide first · opens tagged Outlook draft
           </p>
           <p className="mt-1 text-[13px] text-carbon-blue/55">
-            Opens an Outlook draft with the SmartCRM category for{" "}
-            {scopeKind === "project" ? "this project" : "this opportunity"}. Sync
-            keeps the link after you send. Already writing in Outlook? Use Assign
-            mail on the compose ribbon.
+            Opens an Outlook draft tagged to{" "}
+            {scopeKind === "project" ? "this project" : "this opportunity"} and
+            automatically logs it on the associated{" "}
+            {scopeKind === "project" ? "project" : "opportunity"}, company(ies),
+            and contact(s).
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <label className="block text-[12px] font-semibold text-carbon-blue/55">
               To
               {composeRecipientOptions.length > 0 ? (
                 <select
-                  value={
-                    composeRecipientOptions.some((row) => row.email === composeTo.trim().toLowerCase())
-                      ? composeTo.trim().toLowerCase()
-                      : ""
-                  }
+                  value=""
                   onChange={(event) => {
                     const value = event.target.value;
-                    if (value) setComposeTo(value);
+                    if (!value) return;
+                    const existing = parseEmailAddressList({ toEmail: composeTo }).toEmails;
+                    if (!existing.includes(value)) {
+                      setComposeTo(
+                        existing.length > 0 ? `${composeTo.trim()}, ${value}` : value,
+                      );
+                    }
                   }}
                   className="mt-1 w-full border border-carbon-blue/15 bg-white px-2 py-1.5 text-[13px] font-medium text-carbon-blue"
                 >
-                  <option value="">Choose project person…</option>
+                  <option value="">Add contact…</option>
                   {composeRecipientOptions.map((row) => (
                     <option key={row.email} value={row.email}>
                       {row.label} · {row.email}
@@ -508,35 +525,72 @@ export function EmailIntelligence({
                 autoComplete="off"
                 value={composeTo}
                 onChange={(event) => setComposeTo(event.target.value)}
-                placeholder="name@company.com"
+                placeholder="name@company.com (separate multiple with commas)"
                 className="mt-1 w-full border border-carbon-blue/15 bg-white px-2 py-1.5 text-[13px] font-medium text-carbon-blue"
               />
               <span className="mt-1 block text-[11px] font-normal text-carbon-blue/65">
-                Pick an external project contact, or type any address. Opens Outlook with that To.
+                Pick one or more contacts, or type addresses separated by commas.
               </span>
             </label>
-            <label className="block text-[12px] font-semibold text-carbon-blue/55">
-              Subject
-              <input
-                type="text"
-                value={composeSubject}
-                onChange={(event) => setComposeSubject(event.target.value)}
-                className="mt-1 w-full border border-carbon-blue/15 bg-white px-2 py-1.5 text-[13px] font-medium text-carbon-blue"
-              />
-            </label>
+            <div className="space-y-2">
+              <label className="block text-[12px] font-semibold text-carbon-blue/55">
+                Subject
+                <input
+                  type="text"
+                  value={composeSubject}
+                  onChange={(event) => setComposeSubject(event.target.value)}
+                  className="mt-1 w-full border border-carbon-blue/15 bg-white px-2 py-1.5 text-[13px] font-medium text-carbon-blue"
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-carbon-blue/55">
+                CC (optional)
+                <input
+                  type="text"
+                  value={composeCc}
+                  onChange={(event) => setComposeCc(event.target.value)}
+                  placeholder="cc@company.com"
+                  className="mt-1 w-full border border-carbon-blue/15 bg-white px-2 py-1.5 text-[13px] font-medium text-carbon-blue"
+                />
+              </label>
+            </div>
             <div className="flex items-end">
               <DraftInOutlookButton
                 toEmail={composeTo.trim()}
+                toEmails={parseEmailAddressList({ toEmail: composeTo }).toEmails}
+                ccEmails={parseEmailAddressList({ ccEmail: composeCc }).ccEmails}
                 subject={composeSubject.trim() || "Follow-up"}
                 bodyHtml="<p>Hi,</p><p></p><p>Best regards</p>"
                 opportunityId={opportunityId}
                 projectId={projectId}
                 role={role}
                 label="Open tagged draft"
+                onCreated={(res) => {
+                  const targets: string[] = [];
+                  if (res.linked?.opportunityName) targets.push(res.linked.opportunityName);
+                  if (res.linked?.projectName) targets.push(res.linked.projectName);
+                  if (res.linked?.companies?.length) {
+                    targets.push(res.linked.companies.map((c) => c.name).join(", "));
+                  }
+                  if (res.linked?.contacts?.length) {
+                    targets.push(res.linked.contacts.map((c) => c.name).join(", "));
+                  }
+                  setComposeNotice(
+                    targets.length > 0
+                      ? `Logged & stored on ${targets.join(" · ")}.`
+                      : "Mail logged in SmartCRM and opened in Outlook.",
+                  );
+                  setComposeOpen(false);
+                }}
               />
             </div>
           </div>
         </div>
+      ) : null}
+
+      {composeNotice ? (
+        <p className="border border-emerald-600/25 bg-emerald-50 px-3 py-2 text-[12px] font-medium text-emerald-800">
+          {composeNotice}
+        </p>
       ) : null}
 
       <MailSmartFilterBar
@@ -780,6 +834,7 @@ export function EmailIntelligence({
                                   contactId={message.contactId}
                                   contactName={message.contactName}
                                   contactPhone={message.contactPhone}
+                                  conversationId={message.conversationId}
                                   opportunityId={opportunityId}
                                   projectId={projectId}
                                   role={role}

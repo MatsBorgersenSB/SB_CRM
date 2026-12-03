@@ -15,12 +15,20 @@ export type CalendarEventDetails = {
 
 export type CalendarActivity = {
   id: string;
+  /** Human-readable tracking ID (e.g. ACT-42) for opening /activities/[id]. */
+  trackingId?: string;
   title: string;
   type: SmartActivityType;
   startDate: string | null;
   endDate: string | null;
   isAiProposed: boolean;
   completedAt: string | null;
+  teamsJoinUrl?: string | null;
+  /** True for live Outlook calendar events not yet saved in SmartCRM. */
+  outlookOnly?: boolean;
+  outlookEventId?: string;
+  outlookWebLink?: string | null;
+  outlookAttendees?: Array<{ email: string; name: string }>;
   event: CalendarEventDetails | null;
   companyId: string | null;
   opportunityId: string | null;
@@ -40,7 +48,7 @@ export type CalendarActivity = {
 /** Focus changes do not refetch. The visible range is the only query key. */
 export const CALENDAR_QUERY = { revalidateOnFocus: false } as const;
 
-export type CalendarView = "month" | "week" | "day";
+export type CalendarView = "month" | "work_week" | "week" | "day";
 
 export type CalendarSectorFilter = "all" | CalendarSector;
 
@@ -107,6 +115,10 @@ export function addDays(date: Date, days: number): Date {
 
 export function visibleRange(view: CalendarView, anchor: Date): { start: Date; end: Date } {
   if (view === "day") return { start: startOfDay(anchor), end: endOfDay(anchor) };
+  if (view === "work_week") {
+    const start = startOfWeek(anchor);
+    return { start, end: endOfDay(addDays(start, 4)) };
+  }
   if (view === "week") {
     const start = startOfWeek(anchor);
     return { start, end: endOfDay(addDays(start, 6)) };

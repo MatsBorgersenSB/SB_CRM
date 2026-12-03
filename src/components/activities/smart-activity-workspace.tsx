@@ -81,7 +81,7 @@ type SmartActivityWorkspaceProps = {
   context?: ActivityWorkspaceContext;
   attentionItems?: AttentionItem[];
   variant?: "page" | "embedded";
-  pageDisplayMode?: "work" | "timeline";
+  pageDisplayMode?: "work" | "agenda" | "board" | "timeline";
   onActivitiesChange?: () => void;
   /** When false, hide Co-Pilot (parent already shows one attention surface). */
   showCopilot?: boolean;

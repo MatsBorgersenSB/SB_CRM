@@ -11,6 +11,7 @@ import { buildContact360Verdict } from "@/lib/contact-360-verdict";
 import { AttentionQueueTable } from "@/components/attention/attention-queue-table";
 import { Contact360EditPanel } from "@/components/contacts/contact-360-edit-panel";
 import { Contact360Header } from "@/components/contacts/contact-360-header";
+import { EntityActivityOverview } from "@/components/activities/entity-activity-overview";
 import { ContactHistoryPanel } from "@/components/contacts/contact-history-panel";
 import { ContactLifecycleActionsBar } from "@/components/contacts/contact-lifecycle-actions-bar";
 import { ContactLifecycleInsights } from "@/components/contacts/contact-lifecycle-insights";
@@ -32,7 +33,11 @@ import { transferContactRecord } from "@/lib/sync-company";
 import { getContactDisplayName, type BuyingRole, type UpdateContactInput } from "@/types/contact";
 import type { EditableContactField as EditableContactFieldName } from "@/types/contact";
 import type { EmploymentStatus } from "@/types/contact-lifecycle";
-import { getActivitiesForContact } from "@/lib/activity-utils";
+import {
+  formatActivityDateTime,
+  getActivitiesForContact,
+  partitionEntityActivities,
+} from "@/lib/activity-utils";
 import type { GlobalContactRecord } from "@/lib/contact-utils";
 import type { Activity } from "@/types/activity";
 import type { AttentionItem } from "@/types/attention-item";
@@ -131,16 +136,43 @@ export function Contact360LivingWorkspace({
   const [workRevealed, setWorkRevealed] = useState(false);
   const [assignOpportunityRequestId, setAssignOpportunityRequestId] = useState(0);
   const [assignProjectRequestId, setAssignProjectRequestId] = useState(0);
+  const [bookMeetingRequestId, setBookMeetingRequestId] = useState(0);
   const [ownerNotice, setOwnerNotice] = useState<string | null>(null);
+  const [localActivities, setLocalActivities] = useState(activities);
+  const [syncedActivitiesProp, setSyncedActivitiesProp] = useState(activities);
+  if (syncedActivitiesProp !== activities) {
+    setSyncedActivitiesProp(activities);
+    setLocalActivities(activities);
+  }
 
   const { user } = useAuth();
   const { openEmailAssistant, EmailAssistantModal } = useSmartAssistActionHost({
     ownerName: user.displayName,
   });
 
+  const handleActivityAdded = (created?: Activity) => {
+    if (!created) return;
+    setLocalActivities((curr) =>
+      curr.some((item) => item.ActivityID === created.ActivityID)
+        ? curr.map((item) => (item.ActivityID === created.ActivityID ? created : item))
+        : [created, ...curr],
+    );
+  };
+
+  const handleActivityUpdated = (updated: Activity) => {
+    setLocalActivities((curr) =>
+      curr.map((item) => (item.ActivityID === updated.ActivityID ? updated : item)),
+    );
+  };
+
   const contactActivities = useMemo(
-    () => getActivitiesForContact(activities, contact.ContactID, contact),
-    [activities, contact],
+    () => getActivitiesForContact(localActivities, contact.ContactID, contact),
+    [localActivities, contact],
+  );
+
+  const activityBuckets = useMemo(
+    () => partitionEntityActivities(contactActivities),
+    [contactActivities],
   );
 
   const linkedDeals = useMemo(
@@ -191,21 +223,29 @@ export function Contact360LivingWorkspace({
   const mailDealsNotOnRoster = mailOpportunities.filter((row) => !rosterDealIds.has(row.id));
 
   const verdict = useMemo(
-    () =>
-      buildContact360Verdict({
+    () => {
+      const next = activityBuckets.nextUpcoming;
+      const nextMeetingLabel = next
+        ? `${next.Subject || next.ActivityType} (${formatActivityDateTime(next.ActivityDate, next.ActivityEndDate)})`
+        : null;
+      return buildContact360Verdict({
         firstName: contact.FirstName || getContactDisplayName(contact).split(" ")[0] || "",
         buyingRole: contact.buyingRole,
         engagementCadence: contact.engagementCadence,
-        lastActivityAt: contactActivities[0]?.ActivityDate ?? null,
+        lastActivityAt: activityBuckets.completed[0]?.ActivityDate ?? contactActivities[0]?.ActivityDate ?? null,
         lastMailAt,
         onOpportunity: linkedDeals.length > 0,
         onProject: projectRoles.length > 0,
         mailProjectNotOnRoster: mailProjectsNotOnRoster[0]?.name ?? null,
         mailOpportunityNotOnRoster: mailDealsNotOnRoster[0]?.name ?? null,
-      }),
+        nextMeetingLabel,
+        openTaskCount: activityBuckets.openTasks.length,
+      });
+    },
     [
       contact,
       contactActivities,
+      activityBuckets,
       lastMailAt,
       linkedDeals.length,
       projectRoles.length,
@@ -346,6 +386,7 @@ export function Contact360LivingWorkspace({
           projectRoles={projectRoles}
           onConnectOpportunity={handleConnectOpportunity}
           onConnectProject={handleConnectProject}
+          onBookMeeting={() => setBookMeetingRequestId((v) => v + 1)}
           onBuyingRoleChange={(next) =>
             onContactUpdate(contact.ContactID, { buyingRole: (next ?? "") as BuyingRole })
           }
@@ -377,9 +418,27 @@ export function Contact360LivingWorkspace({
           companies={companies}
           pipelines={pipelines}
           mailTo={contact.Email?.trim() || undefined}
-          meetingSubject={displayName}
+          meetingSubject={record.companyName || displayName}
+          onActivityCreated={handleActivityAdded}
         />
       </div>
+
+      <EntityActivityOverview
+        scope="contact"
+        companyId={record.companyId}
+        companyName={record.companyName}
+        companyDomain={company.Domain}
+        contactId={contact.ContactID}
+        contactName={displayName}
+        matchEmails={contact.Email?.trim() ? [contact.Email.trim()] : []}
+        activities={contactActivities}
+        companies={companies}
+        pipelines={pipelines}
+        assignableUsers={assignableUsers}
+        onActivityAdded={handleActivityAdded}
+        onActivityUpdated={handleActivityUpdated}
+        bookMeetingRequestId={bookMeetingRequestId}
+      />
 
       <WorkspacePanel title="Recent Outlook" id="outlook" icon="email">
         <ContactLifecycleInsights
@@ -499,15 +558,6 @@ export function Contact360LivingWorkspace({
           />
         </WorkspacePanel>
       ) : null}
-
-      <p className="px-1 text-[13px] text-carbon-blue/50">
-        {contactActivities.length === 0
-          ? "No CRM activities yet. Outlook mail still counts as last touch."
-          : `${contactActivities.length} logged ${contactActivities.length === 1 ? "activity" : "activities"}.`}{" "}
-        <Link href="/activities" className="font-semibold text-upcycle-orange hover:underline">
-          Open activities
-        </Link>
-      </p>
 
       <WorkspacePanel
         title="Documents"

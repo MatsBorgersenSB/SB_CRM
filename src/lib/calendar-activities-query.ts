@@ -24,6 +24,7 @@ import {
  */
 const calendarActivitySelect = {
   id: true,
+  seq: true,
   title: true,
   activityType: true,
   startDate: true,
@@ -31,6 +32,7 @@ const calendarActivitySelect = {
   isAiProposed: true,
   completedAt: true,
   aiContext: true,
+  details: true,
   companyId: true,
   opportunityId: true,
   company: {
@@ -52,6 +54,7 @@ const calendarActivitySelect = {
 
 type CalendarActivityRow = {
   id: string;
+  seq: number;
   title: string;
   activityType: string;
   startDate: Date | null;
@@ -59,6 +62,7 @@ type CalendarActivityRow = {
   isAiProposed: boolean;
   completedAt: Date | null;
   aiContext: unknown;
+  details: unknown;
   companyId: string | null;
   opportunityId: string | null;
   company: { id: string; name: string; sectors: string[] } | null;
@@ -103,14 +107,23 @@ function readEventDetails(context: unknown): CalendarEventDetails | null {
 
 export function toCalendarActivity(row: CalendarActivityRow): CalendarActivity {
   const type = asSmartActivityType(row.activityType);
+  const details =
+    row.details && typeof row.details === "object"
+      ? (row.details as { TeamsJoinUrl?: string | null })
+      : null;
   return {
     id: row.id,
+    trackingId: `ACT-${row.seq}`,
     title: row.title.trim() || smartActivityLabel(type),
     type,
     startDate: row.startDate?.toISOString() ?? null,
     endDate: row.endDate?.toISOString() ?? null,
     isAiProposed: row.isAiProposed,
     completedAt: row.completedAt?.toISOString() ?? null,
+    teamsJoinUrl:
+      typeof details?.TeamsJoinUrl === "string" && details.TeamsJoinUrl.trim()
+        ? details.TeamsJoinUrl.trim()
+        : null,
     event: readEventDetails(row.aiContext),
     companyId: row.companyId,
     opportunityId: row.opportunityId,
@@ -157,12 +170,14 @@ function legacyToCalendarActivity(
   const deal = dealId ? pipelines.find((row) => row.id === dealId) : undefined;
   return {
     id: activity.ActivityID,
+    trackingId: activity.ActivityID,
     title: activity.Subject.trim() || smartActivityLabel(type),
     type,
     startDate: start.toISOString(),
     endDate: end?.toISOString() ?? null,
     isAiProposed: Boolean(activity.IsAiProposed),
     completedAt: activity.ActionStatus === "Completed" ? start.toISOString() : null,
+    teamsJoinUrl: activity.TeamsJoinUrl ?? null,
     event: activity.EventDetails ?? null,
     companyId: company?.CompanyID ?? null,
     opportunityId: dealId,

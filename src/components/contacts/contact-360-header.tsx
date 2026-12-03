@@ -18,7 +18,8 @@ import { ActionableField, IconLabel, SmartCRMIcon } from "@/components/ui/smartc
 import type { PipelineRow } from "@/types/pipeline";
 import { opportunityPublicCode } from "@/types/pipeline";
 import type { ContactProjectRole } from "@/lib/project-team-utils";
-import { outlookComposeHref, outlookMeetingComposeHref } from "@/lib/compose-actions";
+import { outlookMeetingComposeHref } from "@/lib/compose-actions";
+import { MailComposeModal } from "@/components/emails/mail-compose-modal";
 import { useUniversalSearchOptional } from "@/context/universal-search-context";
 import { formatAccountOwnerDisplay, hasContactOwner } from "@/lib/company-owner";
 import { canReassignContactOwner } from "@/lib/permissions";
@@ -68,6 +69,7 @@ export function Contact360Header({
   projectRoles = [],
   onConnectOpportunity,
   onConnectProject,
+  onBookMeeting,
 }: {
   contact: Contact;
   companyId: string;
@@ -84,6 +86,8 @@ export function Contact360Header({
   projectRoles?: ContactProjectRole[];
   onConnectOpportunity?: () => void;
   onConnectProject?: () => void;
+  /** Opens SmartCRM's in-app meeting scheduler (creates Activity + Outlook/Teams invite). */
+  onBookMeeting?: () => void;
 }) {
   const displayName = getContactDisplayName(contact);
   const position = contact.JobTitle || contact.Role || "—";
@@ -91,6 +95,7 @@ export function Contact360Header({
   const [clockNow, setClockNow] = useState(() => new Date());
   const [buyingRoleBusy, setBuyingRoleBusy] = useState(false);
   const [ownerBusy, setOwnerBusy] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
   const buyingRoleUnknown = isBuyingRoleUnknown(contact.buyingRole);
   const ownerAssigned = hasContactOwner(contact);
   const ownerLabel = formatAccountOwnerDisplay(contact.ContactOwner);
@@ -134,7 +139,11 @@ export function Contact360Header({
         <div className="mt-3 flex flex-col gap-1.5 text-[13px] text-carbon-blue/65">
           {contact.Email ? (
             <ActionableField icon="email">
-              <EmailActionMenu email={contact.Email} />
+              <EmailActionMenu
+                email={contact.Email}
+                contactId={contact.ContactID}
+                companyId={companyId}
+              />
             </ActionableField>
           ) : (
             <p className="text-carbon-blue/65">No email on file</p>
@@ -161,17 +170,30 @@ export function Contact360Header({
         {/* What you can do right now — one row, no hunting. */}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {email ? (
-            <a href={outlookComposeHref(email)} className={ACTION_PRIMARY}>
+            <button
+              type="button"
+              onClick={() => setComposeOpen(true)}
+              className={ACTION_PRIMARY}
+            >
               <Mail className="size-3.5" strokeWidth={2} aria-hidden />
               Email {firstName}
-            </a>
+            </button>
           ) : (
             <span className={`${ACTION_SECONDARY} cursor-not-allowed opacity-50`} title="No email on file">
               <Mail className="size-3.5" strokeWidth={2} aria-hidden />
               Email {firstName}
             </span>
           )}
-          {email ? (
+          {onBookMeeting ? (
+            <button
+              type="button"
+              onClick={onBookMeeting}
+              className={ACTION_SECONDARY}
+            >
+              <CalendarPlus className="size-3.5" strokeWidth={2} aria-hidden />
+              Book meeting
+            </button>
+          ) : email ? (
             <a
               href={outlookMeetingComposeHref(email, meetingSubject)}
               target="_blank"
@@ -342,6 +364,21 @@ export function Contact360Header({
           </div>
         </div>
       </div>
+      <MailComposeModal
+        open={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        preset={{
+          toEmail: email,
+          contactId: contact.ContactID,
+          companyId,
+          opportunityId: linkedDeals.length === 1 ? linkedDeals[0]!.id : null,
+          projectId:
+            linkedDeals.length === 0 && projectRoles.length === 1
+              ? projectRoles[0]!.projectId
+              : null,
+        }}
+        role={role ?? "superuser"}
+      />
     </div>
   );
 }

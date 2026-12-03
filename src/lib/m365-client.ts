@@ -789,6 +789,8 @@ export async function fetchM365MessageAttachments(input: {
 export type CreateM365DraftInput = {
   integrationId: string;
   toEmail: string;
+  toEmails?: string[];
+  ccEmails?: string[];
   subject: string;
   bodyHtml: string;
   /** When set, draft is tagged as sent from this opportunity. */
@@ -799,7 +801,12 @@ export type CreateM365DraftInput = {
 
 export type CreateM365DraftResult = {
   draftId: string;
+  conversationId: string | null;
   webLink: string | null;
+  senderEmail: string | null;
+  recipientEmails: string[];
+  bodyPreview: string | null;
+  createdAt: string | null;
 };
 
 /**
@@ -814,9 +821,35 @@ export async function createM365DraftEmail(
     throw new Error("No active M365 access token for integration");
   }
 
+  const toList = [
+    ...new Set(
+      [
+        ...(input.toEmails ?? []),
+        ...input.toEmail.split(/[,;\r\n]+/),
+      ]
+        .map((addr) => addr.trim().toLowerCase())
+        .filter((addr) => addr.includes("@")),
+    ),
+  ];
+  const toSet = new Set(toList);
+  const ccList = [
+    ...new Set(
+      (input.ccEmails ?? [])
+        .flatMap((entry) => entry.split(/[,;\r\n]+/))
+        .map((addr) => addr.trim().toLowerCase())
+        .filter((addr) => addr.includes("@") && !toSet.has(addr)),
+    ),
+  ];
+
   const created = await graphRequest<{
     id?: string;
+    conversationId?: string;
     webLink?: string;
+    bodyPreview?: string;
+    createdDateTime?: string;
+    from?: { emailAddress?: { address?: string } };
+    toRecipients?: Array<{ emailAddress?: { address?: string } }>;
+    ccRecipients?: Array<{ emailAddress?: { address?: string } }>;
   }>(accessToken, "/me/messages", {
     method: "POST",
     body: JSON.stringify({
@@ -825,13 +858,16 @@ export async function createM365DraftEmail(
         contentType: "HTML",
         content: input.bodyHtml,
       },
-      toRecipients: [
-        {
-          emailAddress: {
-            address: input.toEmail,
-          },
-        },
-      ],
+      toRecipients: toList.map((address) => ({
+        emailAddress: { address },
+      })),
+      ...(ccList.length > 0
+        ? {
+            ccRecipients: ccList.map((address) => ({
+              emailAddress: { address },
+            })),
+          }
+        : {}),
     }),
   });
 
@@ -855,10 +891,35 @@ export async function createM365DraftEmail(
     }
   }
 
+  let senderEmail =
+    created.from?.emailAddress?.address?.trim().toLowerCase() || null;
+  if (!senderEmail) {
+    const me = await fetchGraphMe(accessToken).catch(() => null);
+    senderEmail =
+      me?.mail?.trim().toLowerCase() ||
+      me?.userPrincipalName?.trim().toLowerCase() ||
+      null;
+  }
+
+  const graphRecipients = [
+    ...(created.toRecipients ?? []),
+    ...(created.ccRecipients ?? []),
+  ]
+    .map((r) => r.emailAddress?.address?.trim().toLowerCase() ?? "")
+    .filter(Boolean);
+
   return {
     draftId: created.id,
+    conversationId: created.conversationId?.trim() || null,
     // Prefer compose deeplink — Graph webLink opens read/preview and forces the pencil.
     webLink: outlookDraftComposeHref(created.id),
+    senderEmail,
+    recipientEmails:
+      graphRecipients.length > 0
+        ? [...new Set(graphRecipients)]
+        : [...toList, ...ccList],
+    bodyPreview: created.bodyPreview?.trim() || null,
+    createdAt: created.createdDateTime?.trim() || null,
   };
 }
 
@@ -876,8 +937,10 @@ export function outlookDraftComposeHref(draftId: string): string {
  */
 export function generateOutlookDeepLink(input: {
   toEmail: string;
+  ccEmails?: string[];
   subject: string;
   body: string;
 }): string {
-  return outlookComposeHref(input.toEmail, input.subject, input.body);
+  const cc = input.ccEmails?.length ? input.ccEmails.join(",") : undefined;
+  return outlookComposeHref(input.toEmail, input.subject, input.body, cc);
 }

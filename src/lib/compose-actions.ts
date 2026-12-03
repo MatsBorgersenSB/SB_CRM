@@ -39,9 +39,11 @@ export function outlookWebComposeHref(
   email?: string,
   subject?: string,
   body?: string,
+  cc?: string,
 ): string {
   const query = buildComposeQueryString([
     ["to", email],
+    ["cc", cc],
     ["subject", subject],
     ["body", body ? normalizeComposeBody(body) : undefined],
   ]);
@@ -60,17 +62,29 @@ export function outlookComposeHref(
   email: string,
   subject?: string,
   body?: string,
+  cc?: string,
 ): string {
-  return mailtoHref(email, subject, body);
+  return mailtoHref(email, subject, body, cc);
 }
 
 /** M365 web mail compose (Outlook on the web). */
-export function m365ComposeHref(email: string, subject?: string, body?: string): string {
-  return outlookWebComposeHref(email, subject, body);
+export function m365ComposeHref(
+  email: string,
+  subject?: string,
+  body?: string,
+  cc?: string,
+): string {
+  return outlookWebComposeHref(email, subject, body, cc);
 }
 
-export function mailtoHref(email: string, subject?: string, body?: string): string {
+export function mailtoHref(
+  email: string,
+  subject?: string,
+  body?: string,
+  cc?: string,
+): string {
   const query = buildComposeQueryString([
+    ["cc", cc],
     ["subject", subject],
     ["body", body ? normalizeComposeBody(body) : undefined],
   ]);

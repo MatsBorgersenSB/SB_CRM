@@ -18,8 +18,8 @@ import {
   mailTopic,
   matchingOpportunityForTopic,
 } from "@/lib/mail-opportunity-draft";
+import { openOutlookDraft } from "@/components/opportunities/draft-in-outlook-button";
 import { maskVerificationCodes, readableMailText } from "@/lib/mail-preview-text";
-import { outlookComposeUrl } from "@/lib/outlook-compose-link";
 import { canCreateOpportunity } from "@/lib/permissions";
 import {
   classifyMailMessage,
@@ -317,12 +317,27 @@ export function MailThreadRow({
 
         <div className="flex shrink-0 items-center gap-2">
           {resendTo ? (
-            <a
-              href={outlookComposeUrl({ to: resendTo, subject })}
-              className="inline-flex items-center border border-upcycle-orange bg-upcycle-orange px-2.5 py-1 text-[12px] font-semibold text-white hover:opacity-90"
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                void openOutlookDraft(
+                  {
+                    toEmail: resendTo,
+                    subject,
+                    bodyHtml: "<p></p>",
+                    opportunityId: dealId ?? undefined,
+                    projectId: projectId ?? undefined,
+                    contactId: contactId ?? undefined,
+                    conversationId: thread.conversationId,
+                  },
+                  role,
+                );
+              }}
+              className="inline-flex items-center border border-upcycle-orange bg-upcycle-orange px-2.5 py-1 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
             >
               Resend
-            </a>
+            </button>
           ) : thread.status.kind === "delivery_failed" && contactId ? (
             <Link
               href={contact360Href(contactId, companyKey ?? undefined)}
@@ -349,6 +364,7 @@ export function MailThreadRow({
                 contactId={contactId}
                 contactName={contactName}
                 contactPhone={contactPhone}
+                conversationId={thread.conversationId}
                 opportunityId={dealId ?? undefined}
                 opportunityName={dealMessage?.opportunityName ?? null}
                 projectId={projectId ?? undefined}
@@ -440,6 +456,7 @@ export function MailThreadRow({
                   contactId={contactId}
                   contactName={contactName}
                   contactPhone={contactPhone}
+                  conversationId={thread.conversationId}
                   opportunityId={dealId ?? undefined}
                   opportunityName={dealMessage?.opportunityName ?? null}
                   projectId={projectId ?? undefined}
