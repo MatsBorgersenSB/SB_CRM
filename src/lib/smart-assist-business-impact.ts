@@ -150,25 +150,25 @@ function categoryFromCopilot(proposal: CoPilotActionProposal): BusinessImpactCat
 function expectedOutcomeForCopilot(proposal: CoPilotActionProposal): string {
   switch (proposal.kind) {
     case "complete_commitment":
-      return "Customer sees reliable follow-through; deal timeline stays credible.";
+      return "The open commitment is marked done.";
     case "schedule_follow_up":
-      return "Relationship momentum restored; next commercial conversation scheduled.";
+      return "A follow-up call is saved for the person on this row.";
     case "draft_email":
-      return "Customer receives timely follow-up; quotation or proposal stays active.";
+      return "A draft email opens for you to send.";
     case "review_opportunity":
-      return "Commercial risks identified early; resource allocation aligned with deal value.";
+      return "The opportunity opens so you can review it.";
     case "review_document":
-      return "Contract readiness improves; fewer surprises in negotiation.";
+      return "The document opens so you can review it.";
     case "log_meeting_outcome":
-      return "Institutional knowledge captured; team alignment on next commercial steps.";
+      return "The meeting notes open for you to record what was decided.";
     case "create_activity":
-      return "Customer engagement recorded; pipeline intelligence strengthens.";
+      return "An activity is saved on this relationship.";
     case "create_opportunity":
-      return "Commercial pipeline reflects real demand; resources focus on true opportunities.";
+      return "An opportunity is created only after you confirm it.";
     case "classify_company":
-      return "SmartAssist recommends the right next action for this relationship — not a fake sales pipeline.";
+      return "The relationship is saved as the role you choose.";
     default:
-      return "CRM stays accurate with minimal effort from you.";
+      return "The change you approve is saved.";
   }
 }
 

@@ -31,9 +31,11 @@ export function IntelligenceLead({
   return (
     <section className={`dashboard-card overflow-hidden ${className}`}>
       <div className="px-5 py-4 sm:px-6 sm:py-5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/60">
-          {eyebrow}
-        </p>
+        {eyebrow ? (
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/80">
+            {eyebrow}
+          </p>
+        ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold text-carbon-blue sm:text-xl">{title}</h2>
           {status}
@@ -44,7 +46,7 @@ export function IntelligenceLead({
           </div>
         ) : null}
         {summary ? (
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-carbon-blue/60">{summary}</p>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-carbon-blue/80">{summary}</p>
         ) : null}
       </div>
       {action ? (

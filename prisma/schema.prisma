@@ -67,7 +67,8 @@ model Company {
   /// FS-006 company-owned SmartDocs / uploaded document records
   documents     DocumentRecord[]
   /// SmartAssist activity engine. Optional — a company remains valid with no activities.
-  activities    Activity[]
+  activities           Activity[]
+  activityCompanyLinks ActivityCompany[]
 
   // FS-010 Growth & Expansion Intelligence
   healthRecords    AccountHealthRecord[]
@@ -147,6 +148,8 @@ model Contact {
   ownerId   String?
 
   emails       Json[] @default([]) // Array of { address, type, isPrimary }
+  /// Normalized lowercase primary email mirrored from `emails` for indexed calendar/mail lookups.
+  primaryEmail String?
   phoneNumbers Json[] @default([]) // Array of { number, type, isPrimary }
 
   // Directed Graph Connections (FS-004)
@@ -160,6 +163,9 @@ model Contact {
   // FS-008 Meeting Intelligence
   meetingParticipants MeetingParticipantRecord[]
 
+  // Unified Calendar & Activity Linking
+  activityLinks ActivityContact[]
+
   // FS-009 Email & Interaction Intelligence
   emailMessages EmailMessageRecord[]
 
@@ -169,6 +175,7 @@ model Contact {
   @@index([fullName])
   @@index([companyId])
   @@index([reportsToId])
+  @@index([primaryEmail])
   @@map("contact_registry")
 }
 
@@ -383,18 +390,99 @@ model Activity {
   details      Json?
 
   companyId     String?
-  company       Company?     @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  company       Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
   opportunityId String?
-  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  opportunity   Opportunity?      @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  projectId     String?
+  project       ProjectWorkspace? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  /// Cross-mailbox Outlook calendar identity (shared across colleagues' mailboxes).
+  outlookICalUid               String?
+  /// `"single"` for singleInstance events, or normalized UTC `originalStart` for recurring occurrences.
+  outlookRecurrenceInstanceKey String?
+  /// pending_outlook_create | linked | outlook_create_failed | cancelled_in_outlook | removed_from_outlook
+  calendarSyncState            String?
+  /// Deterministic UUID sent as Graph `transactionId` for 30-day create idempotency.
+  calendarTransactionId        String?
+
+  calendarBindings ActivityCalendarBinding[]
+  contactLinks     ActivityContact[]
+  companyLinks     ActivityCompany[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([outlookICalUid, outlookRecurrenceInstanceKey])
   @@index([companyId])
   @@index([opportunityId])
+  @@index([projectId])
   @@index([activityType])
   @@index([startDate])
   @@map("activities")
+}
+
+/// Per-mailbox Microsoft Graph handle for a linked Outlook calendar Activity.
+model ActivityCalendarBinding {
+  id                 String    @id @default(uuid())
+  activityId         String
+  activity           Activity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  userAzureOid       String
+  mailboxEmail       String?
+  mailboxEventId     String
+  isOrganizer        Boolean   @default(false)
+  etag               String?
+  changeKey          String?
+  webLink            String?
+  joinUrl            String?
+  lastSyncedAt       DateTime?
+  /// ok | reconsent_required | not_found | cancelled | error
+  lastSyncStatus     String    @default("ok")
+  lastSyncErrorCode  String?
+  lastGraphRequestId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userAzureOid, mailboxEventId])
+  @@unique([activityId, userAzureOid])
+  @@index([activityId])
+  @@map("activity_calendar_bindings")
+}
+
+/// Canonical Contact Registry links for an Activity with provenance tracking.
+model ActivityContact {
+  id         String   @id @default(uuid())
+  activityId String
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  contactId  String
+  contact    Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// outlook_matched | manual_added | manual_excluded
+  source     String   @default("manual_added")
+  role       String?
+  addedByOid String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([activityId, contactId])
+  @@index([contactId])
+  @@map("activity_contacts")
+}
+
+/// Explicitly attached Companies for an Activity (unioned with derived contact companies on Company 360).
+model ActivityCompany {
+  id         String   @id @default(uuid())
+  activityId String
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  companyId  String
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  addedByOid String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([activityId, companyId])
+  @@index([companyId])
+  @@map("activity_companies")
 }
 
 // ==========================================
@@ -717,6 +805,8 @@ model ExternalIntegration {
   accessToken    String? // Encrypted OAuth Access Token (AES-256-GCM)
   refreshToken   String? // Encrypted OAuth Refresh Token (AES-256-GCM)
   tokenExpiresAt DateTime?
+  /// Space-separated granted OAuth scopes returned by Microsoft Entra token responses.
+  grantedScopes  String?
   deltaSyncToken String? // M365 Graph Delta Sync Token for incremental sync
 
   status       String    @default("active") // active | revoked | error
@@ -936,9 +1026,10 @@ model ProjectWorkspace {
   /**
    * Full Project payload (milestones, stakeholders, discovery, etc.).
    */
-  data      Json
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  data       Json
+  activities Activity[]
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
 
   @@index([kind])
   @@index([name])

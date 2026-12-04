@@ -84,6 +84,7 @@ export function EntityActivityOverview({
   }
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [outlookEvents, setOutlookEvents] = useState<UntrackedOutlookCalendarEvent[]>([]);
+  const [outlookTruncated, setOutlookTruncated] = useState(false);
   const [savingOutlookId, setSavingOutlookId] = useState<string | null>(null);
   const [outlookNotice, setOutlookNotice] = useState<string | null>(null);
   const [completedOpen, setCompletedOpen] = useState<boolean | null>(null);
@@ -108,10 +109,19 @@ export function EntityActivityOverview({
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { connected?: boolean; events?: UntrackedOutlookCalendarEvent[] } | null) => {
-        if (!payload?.events) return;
-        setOutlookEvents(payload.events);
-      })
+      .then(
+        (
+          payload: {
+            connected?: boolean;
+            events?: UntrackedOutlookCalendarEvent[];
+            truncated?: boolean;
+          } | null,
+        ) => {
+          if (!payload?.events) return;
+          setOutlookEvents(payload.events);
+          setOutlookTruncated(Boolean(payload.truncated));
+        },
+      )
       .catch(() => {
         /* Outlook calendar is optional — never block the 360 view */
       });
@@ -190,30 +200,38 @@ export function EntityActivityOverview({
       setSavingOutlookId(event.id);
       setOutlookNotice(null);
       try {
-        const res = await fetch("/api/m365/calendar/upcoming", {
+        const companyIds = [companyId || event.suggestedCompanyId].filter(
+          (id): id is string => Boolean(id),
+        );
+        const contactIds = [contactId || event.suggestedContactId].filter(
+          (id): id is string => Boolean(id),
+        );
+        const res = await fetch("/api/calendar/links", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             eventId: event.id,
-            companyId: companyId || event.suggestedCompanyId || undefined,
-            contactId: contactId || event.suggestedContactId || undefined,
+            iCalUId: event.iCalUId ?? undefined,
+            companyIds: companyIds.length > 0 ? companyIds : undefined,
+            contactIds: contactIds.length > 0 ? contactIds : undefined,
           }),
         });
         const payload = (await res.json().catch(() => null)) as {
           ok?: boolean;
           activity?: Activity;
+          message?: string;
           error?: string;
         } | null;
         if (!res.ok || !payload?.activity) {
-          throw new Error(payload?.error || "Could not save Outlook meeting.");
+          throw new Error(payload?.message || payload?.error || "Could not link Outlook meeting.");
         }
         setOutlookEvents((curr) => curr.filter((item) => item.id !== event.id));
         onActivityAdded?.(payload.activity);
-        setOutlookNotice(`Saved "${payload.activity.Subject}" to SmartCRM.`);
+        setOutlookNotice(`Linked "${payload.activity.Subject}" to SmartCRM.`);
         router.refresh();
       } catch (err) {
         setOutlookNotice(
-          err instanceof Error ? err.message : "Could not save Outlook meeting.",
+          err instanceof Error ? err.message : "Could not link Outlook meeting.",
         );
       } finally {
         setSavingOutlookId(null);
@@ -222,7 +240,8 @@ export function EntityActivityOverview({
     [companyId, contactId, onActivityAdded, router],
   );
 
-  const totalUpcomingCount = buckets.upcoming.length + outlookEvents.length;
+  // Shared CRM upcoming count is strictly isolated from personal unlinked Outlook events
+  const sharedUpcomingCount = buckets.upcoming.length;
 
   return (
     <>
@@ -238,7 +257,7 @@ export function EntityActivityOverview({
               </span>
             ) : null}
             <span className="text-[11px] font-medium text-carbon-blue/55 tabular-nums">
-              {buckets.openTasks.length} open · {totalUpcomingCount} upcoming ·{" "}
+              {buckets.openTasks.length} open · {sharedUpcomingCount} upcoming ·{" "}
               {buckets.completed.length} done
             </span>
             <button
@@ -360,17 +379,17 @@ export function EntityActivityOverview({
             ) : null}
           </div>
 
-          {/* Upcoming meetings & scheduled activities (+ untracked Outlook meetings) */}
+          {/* Upcoming meetings & scheduled activities (shared CRM only) */}
           <div className="min-w-0 border border-carbon-blue/10 bg-carbon-blue/[0.012] p-3">
             <div className="mb-2 flex items-center justify-between">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/65">
-                Upcoming Meetings &amp; Activities ({totalUpcomingCount})
+                Upcoming Meetings &amp; Activities ({sharedUpcomingCount})
               </h3>
             </div>
 
-            {totalUpcomingCount === 0 ? (
+            {sharedUpcomingCount === 0 ? (
               <p className="py-2 text-[12.5px] text-carbon-blue/50">
-                No upcoming meetings or scheduled activities.{" "}
+                No upcoming shared meetings or scheduled activities.{" "}
                 <button
                   type="button"
                   onClick={() => setWizardMode("meeting")}
@@ -408,6 +427,9 @@ export function EntityActivityOverview({
                             {activity.Stakeholders.length === 1 ? "attendee" : "attendees"}
                           </span>
                         ) : null}
+                        {activity.ExplicitCompanyIds && activity.ExplicitCompanyIds.length > 1 ? (
+                          <span>· {activity.ExplicitCompanyIds.length} companies</span>
+                        ) : null}
                       </div>
                     </div>
                     {activity.TeamsJoinUrl ? (
@@ -423,48 +445,63 @@ export function EntityActivityOverview({
                     ) : null}
                   </li>
                 ))}
-
-                {outlookEvents.slice(0, 4).map((event) => (
-                  <li
-                    key={`outlook-${event.id}`}
-                    className="flex items-start gap-2.5 py-2 first:pt-0 last:pb-0"
-                  >
-                    <ActivityTypeIcon
-                      type={event.isTeams ? "Teams Meeting" : "Meeting"}
-                      size="sm"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[13px] font-semibold text-carbon-blue">
-                          {event.subject}
-                        </span>
-                        <span className="shrink-0 border border-dashed border-upcycle-orange/45 bg-upcycle-orange/[0.06] px-1.5 py-0.2 text-[10px] font-semibold text-upcycle-orange">
-                          Outlook · unsaved
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11.5px] text-carbon-blue/60 tabular-nums">
-                        {formatActivityDateTime(
-                          event.startDate,
-                          event.endDate ?? undefined,
-                        )}
-                        {event.attendees.length > 0
-                          ? ` · ${event.attendees.length} ${event.attendees.length === 1 ? "attendee" : "attendees"}`
-                          : ""}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={savingOutlookId === event.id}
-                      onClick={() => void handleSaveOutlookEvent(event)}
-                      className="inline-flex shrink-0 items-center gap-1 border border-upcycle-orange/35 bg-upcycle-orange px-2 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-upcycle-orange/90 disabled:opacity-50"
-                    >
-                      <Download className="size-3" strokeWidth={2} />
-                      {savingOutlookId === event.id ? "Saving…" : "Save to CRM"}
-                    </button>
-                  </li>
-                ))}
               </ul>
             )}
+
+            {/* Personal unlinked Outlook suggestions — visually isolated from shared CRM items */}
+            {outlookEvents.length > 0 ? (
+              <div className="mt-3 border-t border-dashed border-upcycle-orange/30 pt-2.5">
+                <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-upcycle-orange/90">
+                  Only visible to you (from your Outlook) — Link to share in SmartCRM
+                </p>
+                {outlookTruncated ? (
+                  <p className="mb-1.5 text-[10.5px] text-carbon-blue/55">
+                    Showing first 500 calendar events in range.
+                  </p>
+                ) : null}
+                <ul className="divide-y divide-carbon-blue/8">
+                  {outlookEvents.slice(0, 4).map((event) => (
+                    <li
+                      key={`outlook-${event.id}`}
+                      className="flex items-start gap-2.5 py-2 first:pt-0 last:pb-0"
+                    >
+                      <ActivityTypeIcon
+                        type={event.isTeams ? "Teams Meeting" : "Meeting"}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[13px] font-semibold text-carbon-blue">
+                            {event.subject}
+                          </span>
+                          <span className="shrink-0 border border-dashed border-upcycle-orange/45 bg-upcycle-orange/[0.06] px-1.5 py-0.2 text-[10px] font-semibold text-upcycle-orange">
+                            Private to you
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11.5px] text-carbon-blue/60 tabular-nums">
+                          {formatActivityDateTime(
+                            event.startDate,
+                            event.endDate ?? undefined,
+                          )}
+                          {event.attendees.length > 0
+                            ? ` · ${event.attendees.length} ${event.attendees.length === 1 ? "attendee" : "attendees"}`
+                            : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingOutlookId === event.id}
+                        onClick={() => void handleSaveOutlookEvent(event)}
+                        className="inline-flex shrink-0 items-center gap-1 border border-upcycle-orange/35 bg-upcycle-orange px-2 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-upcycle-orange/90 disabled:opacity-50"
+                      >
+                        <Download className="size-3" strokeWidth={2} />
+                        {savingOutlookId === event.id ? "Linking…" : "Link to SmartCRM"}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
         </div>
 

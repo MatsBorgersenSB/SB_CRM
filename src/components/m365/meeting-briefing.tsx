@@ -79,13 +79,17 @@ function SmartCrmLink({
 export function MeetingBriefing({
   payload,
   variant = "default",
+  isAppointment = false,
 }: {
   payload: M365MeetingBriefingPayload;
   variant?: "default" | "outlook";
+  isAppointment?: boolean;
 }) {
   const outlookHost = variant === "outlook";
   const shellClass = outlookHost
-    ? "flex h-full max-h-[100dvh] flex-col overflow-hidden bg-white"
+    ? isAppointment
+      ? "flex flex-col bg-white"
+      : "flex h-full max-h-[100dvh] flex-col overflow-hidden bg-white"
     : "dashboard-card overflow-hidden";
 
   const [moreRisksOpen, setMoreRisksOpen] = useState(false);
@@ -98,7 +102,7 @@ export function MeetingBriefing({
   const primaryRisk = payload.topRisks[0] ?? null;
   const moreRisks = payload.topRisks.slice(1);
   const primaryOpp = payload.openOpportunities[0] ?? null;
-  const canPrepareReply = Boolean(payload.counterpartyEmail?.trim());
+  const canPrepareReply = !isAppointment && Boolean(payload.counterpartyEmail?.trim());
 
   const replyDraft = useMemo(
     () => buildMeetingBriefingReplyDraft(payload, replyLanguage),

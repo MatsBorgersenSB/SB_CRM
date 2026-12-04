@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronRight, X } from "lucide-react";
 import { executeCoPilotProposal } from "@/lib/smartassist-copilot-client";
 import { dismissCoPilotProposalWithReason } from "@/lib/smartassist-copilot-store";
 import { COPILOT_DISMISS_NOTE_MIN } from "@/lib/smartassist-copilot-dismiss-constants";
 import { proposalAsBusinessImpact } from "@/lib/smart-assist-conversation-engine";
-import { SMARTASSIST_COPILOT } from "@/lib/smart-assist-config";
+import { sentenceCaseAction } from "@/lib/attention-focus";
+import { RELATIONSHIP_CLASSIFY_ROLES, type CompanyType } from "@/types/company-type";
 import { BusinessImpactCard } from "@/components/smartassist/business-impact-card";
 import { useAuth } from "@/context/auth-context";
 import type {
@@ -18,7 +19,7 @@ import type {
 function severityBorder(severity: CoPilotActionProposal["severity"]): string {
   switch (severity) {
     case "urgent":
-      return "border-red-500/25 bg-red-500/[0.03]";
+      return "border-thermal-red/25 bg-thermal-red/[0.04]";
     case "needs_attention":
       return "border-upcycle-orange/25 bg-upcycle-orange/[0.03]";
     default:
@@ -43,6 +44,14 @@ function DismissReasonDialog({
   const trimmed = note.trim();
   const canConfirm = trimmed.length >= COPILOT_DISMISS_NOTE_MIN && !busy;
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-carbon-blue/40 p-4 backdrop-blur-[2px]">
       <div
@@ -56,7 +65,7 @@ function DismissReasonDialog({
             id="copilot-dismiss-title"
             className="text-sm font-semibold text-carbon-blue"
           >
-            Dismiss recommendation
+            Set aside this recommendation
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-carbon-blue/55">
             Why should SmartCRM stop suggesting this? Your note is saved so we
@@ -86,7 +95,7 @@ function DismissReasonDialog({
             </span>
           </label>
 
-          {error ? <p className="text-[11px] text-red-600">{error}</p> : null}
+          {error ? <p className="text-[13px] text-thermal-red">{error}</p> : null}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-carbon-blue/8 px-4 py-3">
@@ -104,12 +113,40 @@ function DismissReasonDialog({
             onClick={() => onConfirm(trimmed)}
             className="rounded-md bg-carbon-blue px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            {busy ? "Saving…" : "Confirm dismiss"}
+            {busy ? "Saving…" : "Set aside"}
           </button>
         </div>
       </div>
     </div>
   );
+}
+
+async function classifyAs(
+  proposal: CoPilotActionProposal,
+  role: CompanyType,
+  setBusy: (value: boolean) => void,
+  setError: (value: string | null) => void,
+  onHandled: (id: string) => void,
+) {
+  if (!proposal.companyId) return;
+  setBusy(true);
+  setError(null);
+  try {
+    const response = await fetch(`/api/companies/${encodeURIComponent(proposal.companyId)}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ CompanyTypes: [role] }),
+    });
+    if (!response.ok) {
+      throw new Error("Could not save the role.");
+    }
+    onHandled(proposal.id);
+  } catch (err) {
+    setError(err instanceof Error ? err.message : "Could not save the role.");
+  } finally {
+    setBusy(false);
+  }
 }
 
 function CoPilotProposalCard({
@@ -120,12 +157,14 @@ function CoPilotProposalCard({
   proposal: CoPilotActionProposal;
   onHandled: (id: string) => void;
   onNavigate: () => void;
+  primary?: boolean;
 }) {
   const router = useRouter();
   const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<CoPilotExecuteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [dismissOpen, setDismissOpen] = useState(false);
   const [dismissError, setDismissError] = useState<string | null>(null);
   const [dismissBusy, setDismissBusy] = useState(false);
@@ -178,9 +217,15 @@ function CoPilotProposalCard({
 
   if (feedback?.mode === "applied") {
     return (
-      <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.04] px-3 py-2.5">
-        <p className="text-[11px] font-semibold text-emerald-700">Applied</p>
-        <p className="mt-0.5 text-[11px] text-carbon-blue/55">{businessImpact.expectedOutcome}</p>
+      <div className="border border-emerald-500/30 bg-emerald-500/12 px-3 py-2.5">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Applied</p>
+        <p className="mt-0.5 text-[13px] text-carbon-blue/70">{feedback.message}</p>
+        <p className="mt-1 text-[12px] text-carbon-blue/55">
+          This write stays in SmartCRM.{" "}
+          <a href={proposal.href || "/activities"} className="font-semibold text-carbon-blue">
+            Open the record
+          </a>
+        </p>
       </div>
     );
   }
@@ -188,24 +233,68 @@ function CoPilotProposalCard({
   return (
     <>
       <article
-        className={`rounded-lg border px-3 py-2.5 ${severityBorder(proposal.severity)}`}
+        className={`border px-3 py-2.5 ${severityBorder(proposal.severity)}`}
       >
-        <BusinessImpactCard recommendation={businessImpact} compact />
+        <BusinessImpactCard
+          recommendation={{
+            ...businessImpact,
+            recommendedAction: sentenceCaseAction(businessImpact.recommendedAction),
+          }}
+          compact
+        />
+        {proposal.kind === "classify_company" && proposal.companyId ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {RELATIONSHIP_CLASSIFY_ROLES.map((role) => (
+              <button
+                key={role}
+                type="button"
+                disabled={busy}
+                onClick={() => void classifyAs(proposal, role, setBusy, setError, onHandled)}
+                className="rounded-md border border-carbon-blue/20 bg-white px-2.5 py-1 text-[13px] font-semibold text-carbon-blue disabled:opacity-50"
+              >
+                {role}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         {error ? (
-          <p className="mt-2 text-[11px] text-red-600">{error}</p>
+          <p className="mt-2 text-[13px] text-thermal-red">{error}</p>
+        ) : null}
+
+        {confirming && proposal.kind !== "classify_company" ? (
+          <p className="mt-2 text-[13px] leading-relaxed text-carbon-blue">
+            Approve will {sentenceCaseAction(proposal.title).replace(/^./, (letter) => letter.toLowerCase())}.
+          </p>
         ) : null}
 
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {proposal.kind === "classify_company" ? null : (
           <button
             type="button"
             disabled={busy || dismissBusy}
-            onClick={() => void handleApprove()}
-            className="inline-flex items-center gap-1 rounded-md bg-upcycle-orange px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            onClick={() => {
+              if (!confirming) {
+                setConfirming(true);
+                return;
+              }
+              void handleApprove();
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-carbon-blue/20 bg-white px-2.5 py-1 text-[13px] font-semibold text-carbon-blue disabled:opacity-50"
           >
             <Check className="size-3" strokeWidth={2.5} />
             {busy ? "Applying…" : "Approve"}
           </button>
+          )}
+          {confirming ? (
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              className="text-[13px] font-semibold text-carbon-blue/60"
+            >
+              Cancel
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={busy || dismissBusy}
@@ -216,7 +305,7 @@ function CoPilotProposalCard({
             className="inline-flex items-center gap-1 rounded-md border border-carbon-blue/12 px-2.5 py-1 text-[11px] font-semibold text-carbon-blue/55 transition-colors hover:bg-carbon-blue/[0.03] disabled:opacity-50"
           >
             <X className="size-3" strokeWidth={2.5} />
-            Dismiss
+            Set aside
           </button>
           {proposal.href ? (
             <button
@@ -251,10 +340,12 @@ export function SmartAssistCopilotPanel({
   proposals,
   onRefresh: _onRefresh,
   onNavigate,
+  hideHeading = false,
 }: {
   proposals: CoPilotActionProposal[];
   onRefresh: () => void;
   onNavigate: () => void;
+  hideHeading?: boolean;
 }) {
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
 
@@ -268,27 +359,26 @@ export function SmartAssistCopilotPanel({
 
   return (
     <section className="mb-4">
+      {hideHeading ? null : (
       <div className="mb-2">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-upcycle-orange">
-          {SMARTASSIST_COPILOT.title}
-        </p>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-carbon-blue/50">
-          {SMARTASSIST_COPILOT.subtitle}
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/60">
+          Ready for you to approve
         </p>
       </div>
+      )}
 
       <div className="space-y-2">
-        {visible.map((proposal) => (
+        {visible.map((proposal, index) => (
           <CoPilotProposalCard
             key={proposal.id}
             proposal={proposal}
             onHandled={handleHandled}
             onNavigate={onNavigate}
+            primary={index === 0}
           />
         ))}
       </div>
 
-      <p className="mt-2 text-[10px] text-carbon-blue/50">{SMARTASSIST_COPILOT.loop}</p>
     </section>
   );
 }

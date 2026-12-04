@@ -250,6 +250,7 @@ export async function createRegistryContact(
         emails: input.Email.trim()
           ? [{ address: input.Email.trim().toLowerCase(), type: "work", isPrimary: true }]
           : [],
+        primaryEmail: input.Email.trim() ? input.Email.trim().toLowerCase() : null,
         phoneNumbers: buildPhoneNumbers(input),
       },
     }),
@@ -388,6 +389,7 @@ export async function updateRegistryContact(
           emails: email.trim()
             ? [{ address: email.trim().toLowerCase(), type: "work", isPrimary: true }]
             : [],
+          primaryEmail: email.trim() ? email.trim().toLowerCase() : null,
           phoneNumbers: buildPhoneNumbers({ Phone: phone, Mobile: mobile }),
         },
       }),
@@ -479,9 +481,11 @@ export async function updateRegistryContact(
   }
 
   if (patch.Email !== undefined) {
-    data.emails = (patch.Email.trim()
-      ? [{ address: patch.Email.trim().toLowerCase(), type: "work", isPrimary: true }]
+    const normalizedEmail = patch.Email.trim().toLowerCase();
+    data.emails = (normalizedEmail
+      ? [{ address: normalizedEmail, type: "work", isPrimary: true }]
       : []) as Prisma.InputJsonValue[];
+    data.primaryEmail = normalizedEmail || null;
   }
 
   if (patch.Phone !== undefined || patch.Mobile !== undefined) {
@@ -615,4 +619,186 @@ export async function deleteRegistryContact(id: string | number): Promise<boolea
     }),
   );
   return true;
+}
+
+export type IndexedContactLookupRow = {
+  id: string;
+  contactId: string;
+  fullName: string;
+  email: string;
+  jobTitle: string | null;
+  companyId: string | null;
+  companyCode: string | null;
+  companyName: string | null;
+  companyTypes: string[];
+};
+
+function extractNormalizedEmailsFromJson(emails: unknown): string[] {
+  if (!Array.isArray(emails)) return [];
+  const out: string[] = [];
+  for (const item of emails) {
+    if (!item || typeof item !== "object") continue;
+    const raw = (item as { address?: unknown }).address;
+    if (typeof raw === "string" && raw.trim().includes("@")) {
+      out.push(raw.trim().toLowerCase());
+    }
+  }
+  return out;
+}
+
+/**
+ * Indexed lookup of active contacts by normalized lowercase email addresses.
+ * Uses `Contact.primaryEmail` index first, with a narrow fallback for un-backfilled rows
+ * where `primaryEmail IS NULL`.
+ */
+export async function findContactsByEmails(
+  rawEmails: string[],
+): Promise<Map<string, IndexedContactLookupRow>> {
+  const normalized = [
+    ...new Set(
+      rawEmails
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.includes("@")),
+    ),
+  ];
+  const result = new Map<string, IndexedContactLookupRow>();
+  if (normalized.length === 0) return result;
+  if (!(await prismaRegistryAvailable())) return result;
+
+  const select = {
+    id: true,
+    fullName: true,
+    firstName: true,
+    lastName: true,
+    jobTitle: true,
+    primaryEmail: true,
+    emails: true,
+    companyId: true,
+    company: {
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        companyTypes: true,
+      },
+    },
+  } as const;
+
+  const indexedRows = await withPrismaRetry((prisma) =>
+    prisma.contact.findMany({
+      where: {
+        status: "active",
+        primaryEmail: { in: normalized },
+      },
+      select,
+    }),
+  );
+
+  for (const row of indexedRows) {
+    const email = row.primaryEmail?.trim().toLowerCase() ?? "";
+    if (!email || result.has(email)) continue;
+    const fullName =
+      row.fullName?.trim() ||
+      `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() ||
+      email;
+    result.set(email, {
+      id: row.id,
+      contactId: toContactTrackingId(row.id),
+      fullName,
+      email,
+      jobTitle: row.jobTitle ?? null,
+      companyId: row.companyId ?? null,
+      companyCode: row.company?.code ?? null,
+      companyName: row.company?.name ?? null,
+      companyTypes: row.company?.companyTypes ?? [],
+    });
+  }
+
+  // Fallback only for emails not yet matched when legacy rows still have primaryEmail = null
+  const missing = normalized.filter((e) => !result.has(e));
+  if (missing.length > 0) {
+    const missingSet = new Set(missing);
+    const unbackfilled = await withPrismaRetry((prisma) =>
+      prisma.contact.findMany({
+        where: {
+          status: "active",
+          primaryEmail: null,
+        },
+        select,
+        take: 1000,
+      }),
+    );
+
+    for (const row of unbackfilled) {
+      const addresses = extractNormalizedEmailsFromJson(row.emails);
+      const matched = addresses.find((a) => missingSet.has(a));
+      if (!matched || result.has(matched)) continue;
+      const fullName =
+        row.fullName?.trim() ||
+        `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() ||
+        matched;
+      result.set(matched, {
+        id: row.id,
+        contactId: toContactTrackingId(row.id),
+        fullName,
+        email: matched,
+        jobTitle: row.jobTitle ?? null,
+        companyId: row.companyId ?? null,
+        companyCode: row.company?.code ?? null,
+        companyName: row.company?.name ?? null,
+        companyTypes: row.company?.companyTypes ?? [],
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Re-point ActivityContact links when merging a duplicate Contact into a surviving Contact,
+ * preserving manual_added provenance over outlook_matched on conflict.
+ */
+export async function reassignActivityContactsOnMerge(
+  sourceContactId: string,
+  targetContactId: string,
+): Promise<number> {
+  if (!sourceContactId || !targetContactId || sourceContactId === targetContactId) return 0;
+  if (!(await prismaRegistryAvailable())) return 0;
+
+  return withPrismaRetry((prisma) =>
+    prisma.$transaction(async (tx) => {
+      const sourceLinks = await tx.activityContact.findMany({
+        where: { contactId: sourceContactId },
+      });
+      if (sourceLinks.length === 0) return 0;
+
+      let moved = 0;
+      for (const link of sourceLinks) {
+        const existing = await tx.activityContact.findUnique({
+          where: {
+            activityId_contactId: {
+              activityId: link.activityId,
+              contactId: targetContactId,
+            },
+          },
+        });
+        if (existing) {
+          if (existing.source !== "manual_added" && link.source === "manual_added") {
+            await tx.activityContact.update({
+              where: { id: existing.id },
+              data: { source: "manual_added" },
+            });
+          }
+          await tx.activityContact.delete({ where: { id: link.id } });
+        } else {
+          await tx.activityContact.update({
+            where: { id: link.id },
+            data: { contactId: targetContactId },
+          });
+          moved += 1;
+        }
+      }
+      return moved;
+    }),
+  );
 }

@@ -25,6 +25,7 @@ import type {
   AttentionQueue,
   AttentionSeverity,
 } from "@/types/attention-item";
+import { isQuietRelationship } from "@/lib/attention-focus";
 import {
   groupAttentionBySeverity,
   sortAttentionItems,
@@ -360,7 +361,7 @@ function buildCompanyAttention(
         sourceObjectName: company.Title,
         objectType: "Company",
         severity: daysSince >= 60 ? "urgent" : "needs_attention",
-        recommendation: `Last contact ${formatLastContact(lastTouchAt, daysSince)} — relationship is cooling${health.hasSignal ? ` (health ${health.score}/100)` : ""}.`,
+        recommendation: `Last contact ${formatLastContact(lastTouchAt, daysSince)}. The relationship is cooling.`,
         suggestedAiAction: "Schedule Follow-Up Call",
         href: company360Href(company.CompanyID),
         companyId: company.CompanyID,
@@ -368,6 +369,7 @@ function buildCompanyAttention(
         ruleId: "no_recent_contact",
         contactEmail: contact?.Email,
         contactPhone: contact?.Mobile || contact?.Phone,
+        daysSinceContact: daysSince,
       });
     }
 
@@ -471,7 +473,7 @@ function buildContactAttention(
           sourceObjectName: getContactDisplayName(contact),
           objectType: "Contact",
           severity: daysSince >= 60 ? "urgent" : "needs_attention",
-          recommendation: `Last interaction ${formatLastContact(lastTouchAt, daysSince)} — relationship may be cooling.`,
+          recommendation: `Last interaction ${formatLastContact(lastTouchAt, daysSince)}. The relationship is cooling.`,
           suggestedAiAction: "Schedule Follow-Up Call",
           href: contact360Href(contact.ContactID, company.CompanyID),
           companyId: company.CompanyID,
@@ -479,6 +481,7 @@ function buildContactAttention(
           ruleId: "no_recent_contact",
           contactEmail: contact.Email,
           contactPhone: contact.Mobile || contact.Phone,
+          daysSinceContact: daysSince,
         });
       }
     }
@@ -734,6 +737,8 @@ function resolveSmartDocCompany(
   return companies.find((company) => company.Title.trim().toLowerCase() === client);
 }
 
+let lastDocumentKnowledgeFailed = false;
+
 function buildDocumentKnowledgeAttention(
   companies: Company[],
   pipelines: PipelineRow[],
@@ -743,6 +748,7 @@ function buildDocumentKnowledgeAttention(
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
   let intelligence: ReturnType<typeof buildSmartDocsIntelligence> | null = null;
+  lastDocumentKnowledgeFailed = false;
   try {
     intelligence = buildSmartDocsIntelligence(
       pipelines,
@@ -751,6 +757,7 @@ function buildDocumentKnowledgeAttention(
       smartDocs,
     );
   } catch (error) {
+    lastDocumentKnowledgeFailed = true;
     console.warn(
       "[attention] document intelligence skipped",
       error instanceof Error ? error.message : error,
@@ -1017,10 +1024,11 @@ export function buildAttentionItems(ctx: AttentionEngineContext): AttentionItem[
 export function buildAttentionQueue(
   ctx: AttentionEngineContext,
   options?: { limit?: number },
-): AttentionQueue {
+): AttentionQueue & { documentFailed: boolean } {
   const items = buildAttentionItems(ctx);
+  const documentFailed = lastDocumentKnowledgeFailed;
   const limited = options?.limit ? items.slice(0, options.limit) : items;
-  return groupAttentionBySeverity(limited);
+  return { ...groupAttentionBySeverity(limited), documentFailed };
 }
 
 export function buildCompanyAttentionItems(
@@ -1126,15 +1134,21 @@ export function topAttentionHeadline(queue: AttentionQueue): string {
   const urgent = queue.urgent.length;
   const needs = queue.needs_attention.length;
   const waiting = queue.waiting.length;
+  const quiet = queue.urgent.filter((item) => isQuietRelationship(item.ruleId)).length;
 
+  if (urgent > 0 && quiet === urgent) {
+    return urgent === 1
+      ? "1 relationship has gone quiet."
+      : `${urgent} relationships have gone quiet.`;
+  }
   if (urgent > 0) {
-    return `${urgent} urgent item${urgent === 1 ? "" : "s"} need your decision now.`;
+    return urgent === 1 ? "1 needs attention now." : `${urgent} need attention now.`;
   }
   if (needs > 0) {
-    return `${needs} relationship${needs === 1 ? "" : "s"} need attention today.`;
+    return needs === 1 ? "1 needs attention today." : `${needs} need attention today.`;
   }
   if (waiting > 0) {
-    return `${waiting} item${waiting === 1 ? "" : "s"} waiting on you or the client.`;
+    return `${waiting} waiting on someone else.`;
   }
-  return "Your portfolio is on track — no urgent decisions right now.";
+  return "Nothing needs attention right now.";
 }

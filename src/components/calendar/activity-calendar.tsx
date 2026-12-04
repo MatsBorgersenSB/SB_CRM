@@ -371,15 +371,15 @@ export function ActivityCalendar({
     if (!activity.outlookEventId) return;
     setSavingOutlookId(activity.outlookEventId);
     try {
-      const res = await fetch("/api/m365/calendar/upcoming", {
+      const res = await fetch("/api/calendar/links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           eventId: activity.outlookEventId,
-          companyId: activity.companyId ?? undefined,
+          companyIds: activity.companyId ? [activity.companyId] : undefined,
         }),
       });
-      if (!res.ok) throw new Error("Save failed");
+      if (!res.ok) throw new Error("Link failed");
       setOutlookEvents((curr) => curr.filter((item) => item.id !== activity.id));
       setSelectedId(null);
       setReloadTick((v) => v + 1);
@@ -1025,7 +1025,7 @@ function EventButton({
         <span className="block truncate font-medium">{activity.title}</span>
         {activity.outlookOnly ? (
           <span className="block truncate text-[10.5px] font-medium text-upcycle-orange">
-            Outlook · unsaved
+            Only visible to you · Outlook
           </span>
         ) : activity.company ? (
           <span className="block truncate text-muted-foreground">{activity.company.name}</span>
@@ -1190,7 +1190,7 @@ function ActivityDetail({
             className="inline-flex w-full items-center justify-center gap-1.5 bg-upcycle-orange px-3 py-2 text-xs font-semibold text-white hover:bg-upcycle-orange/90 disabled:opacity-50"
           >
             <Download className="size-3.5" strokeWidth={2} />
-            {pending ? "Saving…" : "Save to SmartCRM"}
+            {pending ? "Linking…" : "Link to SmartCRM"}
           </button>
         ) : (
           <div className="flex gap-2">

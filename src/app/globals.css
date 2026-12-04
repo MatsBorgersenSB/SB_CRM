@@ -27,11 +27,12 @@
   --muted: #f4f4f5;
   --muted-foreground: rgba(31, 28, 36, 0.68);
   --border: rgba(31, 28, 36, 0.1);
-  --accent: rgba(230, 81, 37, 0.08);
+  --accent: color-mix(in srgb, var(--upcycle-orange) 8%, transparent);
   --accent-foreground: #1f1c24;
   --primary: #d6451b;
   --primary-foreground: #ffffff;
-  --upcycle-orange: #d6451b;
+  /* Darkened from #d6451b so white on the flame, and flame type on the pale wash, clear 4.5:1. */
+  --upcycle-orange: #b33512;
   --thermal-red: #801712;
   --destructive: #801712;
   --destructive-foreground: #ffffff;
@@ -63,7 +64,7 @@ html.dark {
   --muted: rgba(255, 255, 255, 0.05);
   --muted-foreground: rgba(236, 234, 238, 0.72);
   --border: rgba(255, 255, 255, 0.1);
-  --accent: rgba(230, 81, 37, 0.14);
+  --accent: color-mix(in srgb, var(--upcycle-orange) 14%, transparent);
   --accent-foreground: #eceaee;
   --primary: #ff7347;
   --primary-foreground: #121014;
@@ -139,7 +140,7 @@ select optgroup {
 }
 
 .dashboard-card:hover {
-  border-color: color-mix(in srgb, var(--dashboard-card-border) 60%, #e65125 40%);
+  border-color: color-mix(in srgb, var(--dashboard-card-border) 60%, var(--upcycle-orange) 40%);
 }
 
 /* Display-aware workspace — fluid content after sidebar */

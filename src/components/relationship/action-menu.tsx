@@ -85,10 +85,14 @@ export function ActionMenu({
 
     const handleCloseAll = () => close();
 
+    const focusMenu = window.requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+    });
     document.addEventListener("click", handleDocumentClick);
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener(CLOSE_ALL_EVENT, handleCloseAll);
     return () => {
+      window.cancelAnimationFrame(focusMenu);
       document.removeEventListener("click", handleDocumentClick);
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener(CLOSE_ALL_EVENT, handleCloseAll);

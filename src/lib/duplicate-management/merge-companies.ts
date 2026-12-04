@@ -140,6 +140,36 @@ export async function mergeCompanies(
         data: { companyId: primary.id },
       });
 
+      await tx.activity.updateMany({
+        where: { companyId: secondary.id },
+        data: { companyId: primary.id },
+      });
+
+      // Re-point ActivityCompany links safely without violating unique (activityId, companyId).
+      const secondaryActivityLinks = await tx.activityCompany.findMany({
+        where: { companyId: secondary.id },
+        select: { id: true, activityId: true },
+      });
+      for (const link of secondaryActivityLinks) {
+        const alreadyLinked = await tx.activityCompany.findUnique({
+          where: {
+            activityId_companyId: {
+              activityId: link.activityId,
+              companyId: primary.id,
+            },
+          },
+          select: { id: true },
+        });
+        if (alreadyLinked) {
+          await tx.activityCompany.delete({ where: { id: link.id } });
+        } else {
+          await tx.activityCompany.update({
+            where: { id: link.id },
+            data: { companyId: primary.id },
+          });
+        }
+      }
+
       await tx.accountHealthRecord.updateMany({
         where: { companyId: secondary.id },
         data: { companyId: primary.id },

@@ -149,8 +149,8 @@ export function NotificationBell() {
       >
         <Bell className="size-4" strokeWidth={1.75} />
         {unreadCount > 0 ? (
-          <span className="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center bg-upcycle-orange px-1 text-[10px] font-bold text-white">
-            {unreadCount > 9 ? "9+" : unreadCount}
+          <span className="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center bg-carbon-blue px-1 text-[10px] font-bold text-white dark:text-[#121014]">
+            {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         ) : null}
       </button>

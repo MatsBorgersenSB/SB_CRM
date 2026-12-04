@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T08:50:00.000Z",
+  "title": "Design System: SmartCRM",
+  "extensions": {
+    "colorMeta": {
+      "upcycle-orange": {
+        "role": "primary",
+        "displayName": "Upcycle Orange",
+        "canonical": "#d6451b",
+        "tonalRamp": [
+          "#2b0000",
+          "#600000",
+          "#900000",
+          "#bc2b00",
+          "#e25b38",
+          "#fe8d6f",
+          "#ffb8a0",
+          "#ffdfcf"
+        ]
+      },
+      "upcycle-orange-dark": {
+        "role": "primary",
+        "displayName": "Upcycle Orange on dark",
+        "canonical": "#ff7347",
+        "tonalRamp": [
+          "#2b0000",
+          "#600000",
+          "#900000",
+          "#bc2b00",
+          "#e25b38",
+          "#fe8d6f",
+          "#ffb8a0",
+          "#ffdfcf"
+        ]
+      },
+      "carbon-blue": {
+        "role": "neutral",
+        "displayName": "Carbon",
+        "canonical": "#1f1c24",
+        "tonalRamp": [
+          "#0c0a0e",
+          "#2a272e",
+          "#49464f",
+          "#6a6771",
+          "#8e8a94",
+          "#b2afb8",
+          "#d2d0d6",
+          "#efeef2"
+        ]
+      },
+      "thermal-red": {
+        "role": "secondary",
+        "displayName": "Thermal Red",
+        "canonical": "#801712",
+        "tonalRamp": [
+          "#240000",
+          "#540001",
+          "#811e18",
+          "#ab4237",
+          "#cf6a5e",
+          "#ed968a",
+          "#ffbeb4",
+          "#ffe2db"
+        ]
+      },
+      "thermal-red-dark": {
+        "role": "secondary",
+        "displayName": "Thermal Red on dark",
+        "canonical": "#f0b4ae",
+        "tonalRamp": [
+          "#240000",
+          "#540001",
+          "#811e18",
+          "#ab4237",
+          "#cf6a5e",
+          "#ed968a",
+          "#ffbeb4",
+          "#ffe2db"
+        ]
+      },
+      "flame": {
+        "role": "tertiary",
+        "displayName": "Flame",
+        "canonical": "#fad491",
+        "tonalRamp": [
+          "#170700",
+          "#3c2300",
+          "#604100",
+          "#84621d",
+          "#a7874b",
+          "#c9ad7c",
+          "#e3ceaa",
+          "#fbedd5"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f3f3f3",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8c8c8c",
+          "#b1b1b1",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "dark-bg": {
+        "role": "neutral",
+        "displayName": "Dark ground",
+        "canonical": "#121014"
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Dark surface",
+        "canonical": "#161418"
+      },
+      "dark-card": {
+        "role": "neutral",
+        "displayName": "Dark card",
+        "canonical": "#1a181c"
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark ink",
+        "canonical": "#eceaee"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Editorial page titles. Workspace titles use the same weight at 1.25rem to 1.5rem."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section titles and short answers on reading surfaces."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose and default button text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Sentence-case labels, field labels, and mode navigation."
+      }
+    },
+    "shadows": [
+      {
+        "name": "command",
+        "value": "0 24px 80px -12px rgba(31, 28, 36, 0.35)",
+        "purpose": "Command palette in light mode."
+      },
+      {
+        "name": "command-dark",
+        "value": "0 24px 80px -12px rgba(0, 0, 0, 0.65)",
+        "purpose": "Command palette in dark mode."
+      }
+    ],
+    "motion": [
+      {
+        "name": "press",
+        "value": "200ms",
+        "purpose": "Button color and scale to 0.98."
+      },
+      {
+        "name": "palette",
+        "value": "180ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Command palette entrance."
+      },
+      {
+        "name": "drawer",
+        "value": "280ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Drawer travel. Dropped when reduced motion is preferred."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "wide",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one flame action. Compact, slightly rounded, scales down on press.",
+      "html": "<button class=\"ds-btn-primary\">Prepare meeting</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 12px; border: none; border-radius: 6px; background: var(--upcycle-orange, #d6451b); color: var(--primary-foreground, #ffffff); font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: -0.025em; transition: background 200ms, transform 200ms; } .ds-btn-primary:hover { background: color-mix(in srgb, var(--upcycle-orange, #d6451b) 90%, transparent); } .ds-btn-primary:active { transform: scale(0.98); } .ds-btn-primary:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--upcycle-orange, #d6451b) 40%, transparent); }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet action. Muted ink until hover washes in the flame tint.",
+      "html": "<button class=\"ds-btn-ghost\">Cancel</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 12px; border: none; border-radius: 6px; background: transparent; color: rgba(31, 28, 36, 0.68); font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: -0.025em; transition: background 200ms, color 200ms, transform 200ms; } .ds-btn-ghost:hover { background: var(--accent, rgba(230, 81, 37, 0.08)); color: var(--carbon-blue, #1f1c24); } .ds-btn-ghost:active { transform: scale(0.98); } .ds-btn-ghost:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--upcycle-orange, #d6451b) 40%, transparent); }"
+    },
+    {
+      "name": "Editorial Field",
+      "kind": "input",
+      "refersTo": "editorial-input",
+      "description": "Square ruled field. Focus steps the border toward Carbon and onto the surface.",
+      "html": "<label class=\"ds-field\"><span>Company</span><input class=\"ds-input\" placeholder=\"Search existing knowledge\" /></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .ds-field span { font-size: 12px; font-weight: 500; color: rgba(31, 28, 36, 0.65); } .ds-input { width: 240px; border: 1px solid rgba(31, 28, 36, 0.1); border-radius: 0; background: rgba(31, 28, 36, 0.02); color: var(--carbon-blue, #1f1c24); padding: 12px 16px; font: 400 14px/1.625 Inter, ui-sans-serif, system-ui, sans-serif; } .ds-input::placeholder { color: rgba(31, 28, 36, 0.5); } .ds-input:focus { outline: none; border-color: rgba(31, 28, 36, 0.2); background: var(--dashboard-surface, #ffffff); }"
+    },
+    {
+      "name": "Work Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Square plate. Hairline edge, no resting shadow. Hover warms the border.",
+      "html": "<article class=\"ds-card\"><p class=\"ds-card-kicker\">What matters</p><h3>One decision, in prose.</h3><p>The next action sits with it.</p></article>",
+      "css": ".ds-card { width: 280px; border: 1px solid var(--dashboard-card-border, rgba(31, 28, 36, 0.08)); border-radius: 0; background: var(--dashboard-card, #ffffff); color: var(--carbon-blue, #1f1c24); padding: 20px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; transition: border-color 180ms ease; } .ds-card:hover { border-color: color-mix(in srgb, var(--dashboard-card-border, rgba(31, 28, 36, 0.08)) 60%, #e65125 40%); } .ds-card-kicker { margin: 0 0 8px; font-size: 12px; font-weight: 500; color: rgba(31, 28, 36, 0.65); } .ds-card h3 { margin: 0 0 8px; font-size: 16px; font-weight: 500; letter-spacing: -0.025em; line-height: 1.375; } .ds-card p { margin: 0; font-size: 14px; line-height: 1.625; color: rgba(31, 28, 36, 0.75); }"
+    },
+    {
+      "name": "Mode Navigation",
+      "kind": "nav",
+      "refersTo": "mode-nav",
+      "description": "Square text switches. The active item takes the flame border and wash.",
+      "html": "<div class=\"ds-modes\"><button class=\"ds-mode is-active\">Browse</button><button class=\"ds-mode\">Create</button></div>",
+      "css": ".ds-modes { display: flex; gap: 8px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .ds-mode { border: 1px solid rgba(31, 28, 36, 0.12); border-radius: 0; background: transparent; color: rgba(31, 28, 36, 0.6); padding: 6px 12px; font-size: 12px; font-weight: 600; } .ds-mode:hover { border-color: rgba(31, 28, 36, 0.25); color: var(--carbon-blue, #1f1c24); } .ds-mode.is-active { border-color: var(--upcycle-orange, #d6451b); background: color-mix(in srgb, var(--upcycle-orange, #d6451b) 10%, transparent); color: var(--upcycle-orange, #d6451b); } .ds-mode:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--upcycle-orange, #d6451b) 20%, transparent); }"
+    },
+    {
+      "name": "Status Badges",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Square, uppercase, 11px. Orange, flame, and thermal red name the state. Color is not the only signal.",
+      "html": "<div class=\"ds-statuses\"><span class=\"ds-status ds-status-active\">Active</span><span class=\"ds-status ds-status-pending\">Pending</span><span class=\"ds-status ds-status-error\">Error</span></div>",
+      "css": ".ds-statuses { display: flex; gap: 8px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .ds-status { border-radius: 0; padding: 2px 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; } .ds-status-active { background: color-mix(in srgb, var(--upcycle-orange, #d6451b) 15%, transparent); color: var(--upcycle-orange, #d6451b); border: 1px solid color-mix(in srgb, var(--upcycle-orange, #d6451b) 30%, transparent); } .ds-status-pending { background: color-mix(in srgb, var(--color-flame, #fad491) 25%, transparent); color: var(--carbon-blue, #1f1c24); border: 1px solid color-mix(in srgb, var(--color-flame, #fad491) 50%, transparent); } .ds-status-error { background: color-mix(in srgb, var(--thermal-red, #801712) 15%, transparent); color: var(--thermal-red, #801712); border: 1px solid color-mix(in srgb, var(--thermal-red, #801712) 30%, transparent); }"
+    },
+    {
+      "name": "Accent Block",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "A 2px flame rule beside a decisive line. The plate stays square.",
+      "html": "<blockquote class=\"ds-accent\">Confirm the relationship before treating this company as a client.</blockquote>",
+      "css": ".ds-accent { margin: 0; border: none; border-left: 2px solid color-mix(in srgb, var(--upcycle-orange, #d6451b) 50%, transparent); padding: 0 0 0 16px; max-width: 360px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: 16px; font-weight: 500; line-height: 1.375; letter-spacing: -0.025em; color: var(--carbon-blue, #1f1c24); }"
+    },
+    {
+      "name": "Sidebar Item",
+      "kind": "nav",
+      "refersTo": "mode-nav-active",
+      "description": "A 2px flame edge marks the current place. Labels hide below 768px.",
+      "html": "<a class=\"ds-side is-active\" href=\"#\">Companies</a>",
+      "css": ".ds-side { display: flex; align-items: center; width: 208px; border-left: 2px solid transparent; padding: 8px 10px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: 12px; letter-spacing: -0.025em; color: rgba(31, 28, 36, 0.68); text-decoration: none; } .ds-side:hover { background: rgba(31, 28, 36, 0.04); color: var(--carbon-blue, #1f1c24); } .ds-side.is-active { border-left-color: var(--upcycle-orange, #d6451b); background: var(--accent, rgba(230, 81, 37, 0.08)); font-weight: 500; color: var(--carbon-blue, #1f1c24); }"
+    },
+    {
+      "name": "Intelligence Lead",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "The one hero plate. Stamp, title, living line, and the next action.",
+      "html": "<article class=\"ds-lead\"><p class=\"ds-stamp\">Company</p><h2>This record</h2><p class=\"ds-living\">Last touch <strong>Tuesday</strong> · Next <strong class=\"is-hot\">Confirm the relationship</strong></p><footer><button class=\"ds-btn-primary\">Prepare meeting</button></footer></article>",
+      "css": ".ds-lead { width: 360px; border: 1px solid var(--dashboard-card-border, rgba(31, 28, 36, 0.08)); border-radius: 0; background: var(--dashboard-card, #ffffff); color: var(--carbon-blue, #1f1c24); font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .ds-stamp { margin: 0; padding: 16px 20px 0; font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(31, 28, 36, 0.6); } .ds-lead h2 { margin: 8px 20px 0; font-size: 18px; font-weight: 600; } .ds-living { margin: 12px 20px 16px; font-size: 12px; line-height: 1.625; color: rgba(31, 28, 36, 0.55); } .ds-living strong { color: var(--carbon-blue, #1f1c24); } .ds-living .is-hot { color: var(--upcycle-orange, #d6451b); } .ds-lead footer { border-top: 1px solid rgba(31, 28, 36, 0.08); padding: 16px 20px; } .ds-btn-primary { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border: none; border-radius: 6px; background: var(--upcycle-orange, #d6451b); color: #ffffff; font-size: 14px; font-weight: 500; letter-spacing: -0.025em; }"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "filter-chip",
+      "description": "A square orange wash naming one active filter, with a remove mark.",
+      "html": "<button class=\"ds-chip\">Role: <span>Prospect</span></button>",
+      "css": ".ds-chip { border: 1px solid color-mix(in srgb, var(--upcycle-orange, #d6451b) 25%, transparent); border-radius: 0; background: color-mix(in srgb, var(--upcycle-orange, #d6451b) 6%, transparent); color: rgba(31, 28, 36, 0.55); padding: 4px 8px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-size: 12px; font-weight: 600; } .ds-chip span { color: var(--carbon-blue, #1f1c24); font-weight: 500; } .ds-chip:hover { border-color: color-mix(in srgb, var(--upcycle-orange, #d6451b) 45%, transparent); background: color-mix(in srgb, var(--upcycle-orange, #d6451b) 10%, transparent); }"
+    },
+    {
+      "name": "Entity Tab",
+      "kind": "nav",
+      "refersTo": "mode-nav-active",
+      "description": "Uppercase tab on a hairline. The active tab carries a 2px flame rule.",
+      "html": "<nav class=\"ds-tabs\"><button class=\"ds-tab is-active\">Brief</button><button class=\"ds-tab\">People</button></nav>",
+      "css": ".ds-tabs { display: flex; border-bottom: 1px solid rgba(31, 28, 36, 0.1); font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .ds-tab { position: relative; border: none; background: transparent; padding: 8px 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: rgba(31, 28, 36, 0.65); } .ds-tab.is-active { color: var(--upcycle-orange, #d6451b); } .ds-tab.is-active::after { content: \"\"; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--upcycle-orange, #d6451b); }"
+    },
+    {
+      "name": "Destructive Confirm",
+      "kind": "custom",
+      "refersTo": "confirm-destructive",
+      "description": "Square thermal plate. Solid red is reserved for this confirm.",
+      "html": "<div class=\"ds-confirm\"><p>Remove this link?</p><span>The meeting stays in Outlook.</span><div><button class=\"ds-confirm-yes\">Remove</button><button class=\"ds-confirm-no\">Cancel</button></div></div>",
+      "css": ".ds-confirm { width: 280px; border: 1px solid color-mix(in srgb, var(--thermal-red, #801712) 25%, transparent); background: color-mix(in srgb, var(--thermal-red, #801712) 4%, transparent); padding: 12px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: var(--carbon-blue, #1f1c24); } .ds-confirm p { margin: 0; font-size: 12px; font-weight: 600; } .ds-confirm span { display: block; margin-top: 4px; font-size: 12px; color: rgba(31, 28, 36, 0.6); } .ds-confirm div { display: flex; gap: 8px; margin-top: 12px; } .ds-confirm button { border-radius: 0; padding: 6px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; } .ds-confirm-yes { border: 1px solid color-mix(in srgb, var(--thermal-red, #801712) 40%, transparent); background: var(--thermal-red, #801712); color: #ffffff; } .ds-confirm-no { border: 1px solid rgba(31, 28, 36, 0.15); background: transparent; color: rgba(31, 28, 36, 0.6); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Kiln Ledger",
+    "overview": "The Kiln Ledger feels like a workshop book kept beside the heat. The field is warm grey, the color of cooled ash. Carbon ink is a warm near-black, as if the page had sat near the kiln. Upcycle Orange is the live coal: small, rare, and the only mark that should catch the eye. In the dark, that coal brightens so it still reads on charcoal. The voice is exact, warm, and industrial. A sentence does the work a widget would only decorate.\n\nWork surfaces are square plates with a hairline edge, sheets on a bench rather than cards floating in a void. They should feel lifted. No resting shadow is defined in the code yet, so the record does not invent one. Depth today comes from the hairline and from the step between paper, ground, and white. Controls a person presses are slightly rounded and answer the press by scaling to 0.98. A ledger stamp in small capitals names the plate. Under the title, one quiet line says what is alive, with a middle dot between facts, and the orange word reserved for what needs a decision.\n\nThe anti-reference is a blue widget dashboard, including the cool slate that still appears in a few explainability lines. This system does not collect equal cards into a grid. One plate leads. One action carries the orange. Reading surfaces use a measured editorial scale. Workspace surfaces use the width of the screen. Expert detail stays folded until someone asks.",
+    "keyCharacteristics": [
+      "Charcoal ink and one flame mark",
+      "A ledger stamp in small capitals names the plate",
+      "One living line under the title, facts separated by a middle dot",
+      "Square work plates, slightly rounded controls",
+      "A tactile press on buttons",
+      "Hairline borders, with shadow reserved for floating layers",
+      "Inter, sentence case, tight tracking on titles",
+      "Expert detail stays folded",
+      "Light and dark share the same roles; dark lightens the flame"
+    ],
+    "rules": [
+      {
+        "name": "The One Flame Rule",
+        "body": "Upcycle Orange marks the primary action, the active edge, and the focus. It does not fill large surfaces. Its rarity is the point.",
+        "section": "colors"
+      },
+      {
+        "name": "The Carbon Name Rule",
+        "body": "Call the ink Carbon. Leave the stylesheet key `--carbon-blue` as it is. Do not introduce a blue.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Editorial section labels and field labels are sentence case. The ledger stamp is the named exception: 11px, semibold, uppercase, tracking 0.12em, Carbon at about 60%. Status badges, entity tabs, and the destructive confirm are uppercase too.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Inter carries the interface. Monospace is for key hints only.",
+        "section": "typography"
+      },
+      {
+        "name": "The Undeclared Lift Rule",
+        "body": "Cards should feel lifted. No resting shadow value exists yet, so none is specified here. Hairlines and tonal steps carry the edge until the code grows a shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Float Rule",
+        "body": "Shadow appears on layers that leave the page: the command palette, menus, drawers. A resting plate does not borrow the command shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Square Plate Rule",
+        "body": "Surfaces that hold work are square. Radius belongs to the control in the hand, not to the plate under it.",
+        "section": "shapes"
+      },
+      {
+        "name": "The One Plate Rule",
+        "body": "A workspace opens on this lead. It answers what the person is looking at, what is alive, and what to do next. A second hero is a second voice.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do use Upcycle Orange for one primary action, the active navigation edge, and the focus ring.",
+      "Do keep work plates square (0) and pressable controls at 6px.",
+      "Do scale buttons to 0.98 on press over 200ms.",
+      "Do set type in Inter, sentence case, with the editorial sizes on reading surfaces.",
+      "Do keep status, risk, and priority understandable without color alone.",
+      "Do honor `prefers-reduced-motion` on the drawer and the command palette.",
+      "Do open a workspace on one intelligence lead: a ledger stamp, a title, one living line, and the next action in the footer.",
+      "Do show why a list is filtered: the count, a chip for each active filter, and a way to clear them.",
+      "Do keep expert detail folded until the person opens it."
+    ],
+    "donts": [
+      "Don't build a blue widget dashboard. Carbon is warm near-black. There is no blue in this system.",
+      "Don't invent a resting card shadow. Cards should feel lifted, and the value waits until the code defines it.",
+      "Don't treat `#e65125` as a second orange. It is leftover drift in the card hover and a few charts. New work uses `{colors.upcycle-orange}`.",
+      "Don't set editorial labels in uppercase. Uppercase belongs to the status badge only.",
+      "Don't give Flame or Thermal Red equal billing with Upcycle Orange. They mark heat, pending, and error.",
+      "Don't put the 42rem reading measure on a decision workspace. That cap is for prose.",
+      "Don't copy the slate text in the explainability block. Write those lines in Carbon. Slate is drift.",
+      "Don't stack a second hero under the intelligence lead."
+    ]
+  }
+}

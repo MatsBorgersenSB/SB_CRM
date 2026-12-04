@@ -29,27 +29,32 @@ const EMPTY_FOCUS = {
   commercialPackages: [] as CommercialPackage[],
 };
 
-function settle<T>(promise: Promise<T>, fallback: T, label: string): Promise<T> {
-  return promise.catch((error) => {
-    console.warn(
-      `[today] ${label} unavailable`,
-      error instanceof Error ? error.message : error,
-    );
-    return fallback;
-  });
+type Feed<T> = { value: T; failed: boolean };
+
+function settle<T>(promise: Promise<T>, fallback: T, label: string): Promise<Feed<T>> {
+  return promise.then(
+    (value) => ({ value, failed: false }),
+    (error) => {
+      console.warn(
+        `[today] ${label} unavailable`,
+        error instanceof Error ? error.message : error,
+      );
+      return { value: fallback, failed: true };
+    },
+  );
 }
 
 function withTimeout<T>(
-  promise: Promise<T>,
+  promise: Promise<Feed<T>>,
   ms: number,
   fallback: T,
   label: string,
-): Promise<T> {
+): Promise<Feed<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<T>((resolve) => {
+  const timeout = new Promise<Feed<T>>((resolve) => {
     timer = setTimeout(() => {
       console.warn(`[today] ${label} timed out after ${ms}ms`);
-      resolve(fallback);
+      resolve({ value: fallback, failed: true });
     }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => {
@@ -73,7 +78,7 @@ export default async function Home() {
   const correspondencePromise = focusPromise.then((focus) =>
     withTimeout(
       settle(
-        loadCorrespondenceEvidenceByCompanyId(focus.companies, { take: 1000 }).then(
+        loadCorrespondenceEvidenceByCompanyId(focus.value.companies, { take: 1000 }).then(
           compactCorrespondenceForLists,
         ),
         emptyCorrespondence,
@@ -85,7 +90,8 @@ export default async function Home() {
     ),
   );
 
-  const [focus, smartDocs, tenders, inboundMail, mailFilingGaps, correspondence] = await Promise.all([
+  const [focusFeed, smartDocsFeed, tendersFeed, inboundMailFeed, mailFilingGapsFeed, correspondenceFeed] =
+    await Promise.all([
     focusPromise,
     withTimeout(
       settle(readLiveSmartDocsLibrary(), emptyDocs, "SmartDocs"),
@@ -117,10 +123,19 @@ export default async function Home() {
     ),
     correspondencePromise,
   ]);
+  const focus = focusFeed.value;
   const companies = focus.companies;
   const pipelines = focus.pipelines;
   const activities = focus.activities;
   const commercialPackages = focus.commercialPackages;
+  const loadFailures = [
+    focusFeed.failed ? "what needs attention" : null,
+    smartDocsFeed.failed ? "SmartDocs" : null,
+    tendersFeed.failed ? "tenders" : null,
+    inboundMailFeed.failed ? "inbound mail" : null,
+    mailFilingGapsFeed.failed ? "mail filing gaps" : null,
+    correspondenceFeed.failed ? "mail" : null,
+  ].filter((label): label is string => Boolean(label));
 
   return (
     <DashboardShell
@@ -128,11 +143,12 @@ export default async function Home() {
       pipelines={pipelines}
       activities={activities}
       commercialPackages={commercialPackages}
-      smartDocs={smartDocs}
-      tenders={tenders}
-      inboundMail={inboundMail}
-      mailFilingGaps={mailFilingGaps}
-      correspondenceByCompanyId={correspondence}
+      smartDocs={smartDocsFeed.value}
+      tenders={tendersFeed.value}
+      inboundMail={inboundMailFeed.value}
+      mailFilingGaps={mailFilingGapsFeed.value}
+      correspondenceByCompanyId={correspondenceFeed.value}
+      loadFailures={loadFailures}
     />
   );
 }

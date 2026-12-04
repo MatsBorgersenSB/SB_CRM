@@ -165,12 +165,16 @@ function labelMatchesContact(
   return names.includes(lower);
 }
 
-/** Match activities linked by primary Contact, Stakeholders, or LinkedContacts. */
+/** Match activities linked by canonical LinkedContactIds, primary Contact, Stakeholders, or LinkedContacts. */
 export function activityMatchesContact(
   activity: Activity,
   contactId: string,
   contact?: Pick<Contact, "FirstName" | "LastName" | "Title" | "id">,
 ): boolean {
+  if (activity.LinkedContactIds?.some((id) => id === contactId)) {
+    return true;
+  }
+
   const names = contactNameCandidates(contact);
 
   if (labelMatchesContact(activity.Contact?.Title, contactId, contact, names)) {
@@ -326,7 +330,7 @@ export function resolveActivityCompany(
   });
 }
 
-function matchesCompany(
+export function matchesCompany(
   activity: Activity,
   companyId: string,
   companies: Company[],
@@ -334,17 +338,63 @@ function matchesCompany(
   const company = companies.find(
     (c) => c.CompanyID === companyId || c.Title === companyId,
   );
-  if (!company) return activity.Company?.Title === companyId;
+  if (!company) {
+    if (activity.Company?.Title === companyId) return true;
+    if (activity.ExplicitCompanyIds?.includes(companyId)) return true;
+    if (activity.DerivedCompanyIds?.includes(companyId)) return true;
+    return false;
+  }
 
   if (activity.Company?.Title === company.Title) return true;
+  if (
+    activity.ExplicitCompanyIds?.some(
+      (id) => id === company.CompanyID || id === company.Title,
+    )
+  ) {
+    return true;
+  }
+  if (
+    activity.DerivedCompanyIds?.some(
+      (id) => id === company.CompanyID || id === company.Title,
+    )
+  ) {
+    return true;
+  }
 
-  const contactIds = new Set(company.contacts.map((c) => c.ContactID));
-  const contactNames = new Set(
-    company.contacts.map((c) => `${c.FirstName} ${c.LastName}`.trim()),
-  );
+  const contactIds = new Set<string>();
+  const contactNumericIds = new Set<number>();
+  const contactNames = new Set<string>();
+  for (const c of company.contacts) {
+    if (c.ContactID) contactIds.add(c.ContactID);
+    if (c.id > 0) contactNumericIds.add(c.id);
+    const full = `${c.FirstName} ${c.LastName}`.trim();
+    if (full) contactNames.add(full.toLowerCase());
+    if (c.Title?.trim()) contactNames.add(c.Title.trim().toLowerCase());
+  }
 
-  if (activity.Contact?.Title && contactIds.has(activity.Contact.Title)) return true;
-  if (activity.Contact?.Title && contactNames.has(activity.Contact.Title)) return true;
+  for (const linkedId of activity.LinkedContactIds ?? []) {
+    if (contactIds.has(linkedId)) return true;
+  }
+
+  if (activity.Contact?.Title) {
+    const title = activity.Contact.Title.trim();
+    if (contactIds.has(title) || contactNames.has(title.toLowerCase())) return true;
+  }
+
+  for (const stakeholder of activity.Stakeholders ?? []) {
+    const cid = stakeholder.contactId?.trim();
+    if (cid && contactIds.has(cid)) return true;
+    const name = stakeholder.name?.trim().toLowerCase();
+    if (name && contactNames.has(name)) return true;
+  }
+
+  for (const linked of activity.LinkedContacts ?? []) {
+    if (linked.Id > 0 && contactNumericIds.has(linked.Id)) return true;
+    const title = linked.Title?.trim();
+    if (title && (contactIds.has(title) || contactNames.has(title.toLowerCase()))) {
+      return true;
+    }
+  }
 
   return false;
 }

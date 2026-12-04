@@ -56,3 +56,15 @@ graphify-out/
 
 # Sentry Config File
 .env.sentry-build-plugin
+
+# Playwright
+node_modules/
+/playwright/.auth/
+
+# Local database dumps — live data and credentials
+/backup_neon.js
+/neon_backup.json
+/neon_backup.sql
+
+# Office lock files
+~$*

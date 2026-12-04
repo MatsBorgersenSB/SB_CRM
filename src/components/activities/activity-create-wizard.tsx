@@ -1,7 +1,7 @@
 "use client";
 
 import { formatDate } from "@/lib/regional-format-preference";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { ACTIVITY_TYPE_OPTIONS } from "@/components/activities/activity-type-icon";
 import type { AuthUser } from "@/types/auth";
@@ -73,13 +73,18 @@ type ActivityCreateWizardProps = {
   defaultOwner?: AuthUser;
   /** Assignable Standard Bio colleagues — who owns this activity. */
   assignableUsers?: StandardBioUserRecord[];
+  /** Today follow-up: person, reason, and the same verb. The full planner stays for everything else. */
+  intent?: "call-plan";
+  personName?: string;
+  companyLabel?: string;
+  assignmentNote?: string;
 };
 
 const INPUT =
   "mt-1 w-full border border-carbon-blue/12 px-3 py-2 text-sm text-carbon-blue outline-none focus:border-upcycle-orange/40 disabled:bg-carbon-blue/[0.03] disabled:text-carbon-blue/70";
 const TEXTAREA =
   "mt-1 w-full resize-none border border-carbon-blue/12 bg-carbon-blue/[0.015] px-3 py-2.5 text-sm leading-relaxed text-carbon-blue outline-none focus:border-upcycle-orange/40";
-const LABEL = "text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/60";
+const LABEL = "text-[13px] font-semibold text-carbon-blue/70";
 const SECONDARY_BUTTON =
   "border border-carbon-blue/15 bg-white px-3 py-2 text-left text-xs font-medium text-carbon-blue hover:border-upcycle-orange/40 disabled:opacity-40";
 
@@ -179,8 +184,14 @@ function ActivityForm({
   preset,
   defaultOwner,
   assignableUsers = [],
+  intent,
+  personName,
+  companyLabel,
+  assignmentNote,
 }: Omit<ActivityCreateWizardProps, "open">) {
   useEscapeKey(true, onClose);
+  const callPlan = intent === "call-plan";
+  const dialogRef = useRef<HTMLDivElement>(null);
   const me = useMemo<SharePointPerson | null>(
     () =>
       defaultOwner
@@ -211,10 +222,15 @@ function ActivityForm({
   );
 
   const [title, setTitle] = useState(preset?.Subject ?? "");
-  const [notes, setNotes] = useState(preset?.ActivityDescription ?? "");
-  const [date, setDate] = useState(presetDate);
-  const [endDate, setEndDate] = useState(initialEndDate);
-  const [time, setTime] = useState(preset?.ActivityDate?.slice(11, 16) || "09:00");
+  const [notes, setNotes] = useState(
+    preset?.ActivityDescription?.trim() || preset?.Summary?.trim() || "",
+  );
+  const presetWhen = preset?.ActivityDate ?? "";
+  const [date, setDate] = useState(callPlan ? presetWhen.slice(0, 10) : presetDate);
+  const [endDate, setEndDate] = useState(callPlan ? presetWhen.slice(0, 10) : initialEndDate);
+  const [time, setTime] = useState(
+    callPlan ? presetWhen.slice(11, 16) : presetWhen.slice(11, 16) || "09:00",
+  );
   const [durationDays, setDurationDays] = useState(String(initialDurationParts.days));
   const [durationHours, setDurationHours] = useState(String(initialDurationParts.hours));
   const [durationMins, setDurationMins] = useState(String(initialDurationParts.minutes));
@@ -299,6 +315,14 @@ function ActivityForm({
   const [contactIds, setContactIds] = useState(() => presetContactIds(preset));
   const [dealId, setDealId] = useState(() => presetDealId(preset));
   const [projectId, setProjectId] = useState(() => preset?.ProjectId?.trim() ?? "");
+  const [outlookPartialFailure, setOutlookPartialFailure] = useState<{
+    activity: import("@/types/activity").Activity;
+    message: string;
+    reconsentUrl?: string;
+    title: string;
+    body: string;
+  } | null>(null);
+  const [retryingOutlook, setRetryingOutlook] = useState(false);
   const [fetchedProjects, setFetchedProjects] = useState<ActivityProjectOption[]>(
     () => initialProjects ?? [],
   );
@@ -343,8 +367,8 @@ function ActivityForm({
   );
   const [sharedWith, setSharedWith] = useState<SharePointPerson[]>(preset?.SharedWith ?? []);
 
-  const [followUp, setFollowUp] = useState(preset?.ActionRequired ?? false);
-  const [nextAction, setNextAction] = useState(preset?.NextAction ?? "");
+  const [followUp, setFollowUp] = useState(callPlan ? false : (preset?.ActionRequired ?? false));
+  const [nextAction, setNextAction] = useState(callPlan ? "" : (preset?.NextAction ?? ""));
   const [dueDate, setDueDate] = useState(preset?.NextActionDate ?? "");
 
   // Logged interactions: what we learned.
@@ -576,10 +600,12 @@ function ActivityForm({
   const canSave =
     Boolean(title.trim()) &&
     (isProposingSlots ? proposedSlots.length > 0 : Boolean(date)) &&
-    (isTask || isProposingSlots || Boolean(endDate && endDate >= date)) &&
+    (!callPlan || Boolean(time)) &&
+    (callPlan || isTask || isProposingSlots || Boolean(endDate && endDate >= date)) &&
     (!isTask || Boolean(assignee)) &&
     (!followUp || Boolean(nextAction.trim())) &&
-    (timing === "planned" || isEvent || Boolean(notes.trim()));
+    (timing === "planned" || isEvent || Boolean(notes.trim())) &&
+    (!callPlan || contactIds.length > 0);
 
   const handleSubmit = async () => {
     if (!canSave) return;
@@ -657,10 +683,12 @@ function ActivityForm({
         ProjectId: projectId || null,
         ProjectName: projectId ? projectName || null : null,
         LinkedDeals: dealId ? [{ Id: 0, Title: dealId }] : [],
-        LinkedContacts: selectedContacts.map((contact, index) => ({
-          Id: index,
+        LinkedContacts: selectedContacts.map((contact) => ({
+          Id: contact.id,
           Title: contact.Title?.trim() || getContactDisplayName(contact),
         })),
+        LinkedContactIds: selectedContacts.map((contact) => contact.ContactID),
+        ExplicitCompanyIds: companyId ? [companyId] : undefined,
         Stakeholders: selectedContacts.map((contact) => ({
           name: contact.Title?.trim() || getContactDisplayName(contact),
           role: contact.JobTitle?.trim() || contact.Role?.trim() || "Meeting attendee",
@@ -742,27 +770,42 @@ function ActivityForm({
               body: JSON.stringify({
                 title: title.trim(),
                 body: description,
+                isOnlineMeeting: activityType === "TEAMS_MEETING",
               }),
             },
           );
           const schedulePayload = (await scheduleRes.json().catch(() => null)) as {
+            ok?: boolean;
             activity?: import("@/types/activity").Activity;
-            createdOnGraph?: boolean;
-            linkedExisting?: boolean;
-            openUrl?: string;
+            error?: string;
+            reconsentUrl?: string;
           } | null;
           if (schedulePayload?.activity) {
             finalActivity = schedulePayload.activity;
           }
-          if (
-            !schedulePayload?.createdOnGraph &&
-            !schedulePayload?.linkedExisting &&
-            schedulePayload?.openUrl
-          ) {
-            window.open(schedulePayload.openUrl, "_blank", "noopener,noreferrer");
+          if (!scheduleRes.ok || !schedulePayload?.ok) {
+            setOutlookPartialFailure({
+              activity: finalActivity,
+              message:
+                schedulePayload?.error ||
+                "Microsoft 365 did not create the Outlook calendar invite.",
+              reconsentUrl: schedulePayload?.reconsentUrl,
+              title: title.trim(),
+              body: description,
+            });
+            return;
           }
-        } catch {
-          // Activity is already persisted in SmartCRM even if Outlook calendar invite failed.
+        } catch (scheduleError) {
+          setOutlookPartialFailure({
+            activity: finalActivity,
+            message:
+              scheduleError instanceof Error
+                ? scheduleError.message
+                : "Network error while creating the Outlook calendar invite.",
+            title: title.trim(),
+            body: description,
+          });
+          return;
         }
       }
 
@@ -778,11 +821,178 @@ function ActivityForm({
   const showSmartAssistContext =
     timing === "planned" && !isEvent && !companyId && Boolean(title.trim() || notes.trim());
 
+  useEffect(() => {
+    const root = dialogRef.current;
+    if (!root) return;
+    const previously = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusable = () =>
+      Array.from(
+        root.querySelectorAll<HTMLElement>("button, [href], input, select, textarea"),
+      ).filter((el) => !el.hasAttribute("disabled"));
+    focusable()[0]?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const nodes = focusable();
+      if (nodes.length === 0) return;
+      const first = nodes[0]!;
+      const last = nodes[nodes.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      previously?.focus();
+    };
+  }, []);
+
+  const personLabel =
+    selectedContacts[0]
+      ? selectedContacts[0].Title?.trim() || getContactDisplayName(selectedContacts[0])
+      : personName?.trim() || "";
+  const companyTitle = selectedCompany?.Title || companyLabel || "";
+  const callPhone =
+    selectedContacts[0]?.Mobile?.trim() || selectedContacts[0]?.Phone?.trim() || "";
+
+  if (callPlan) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-carbon-blue/40 p-4 backdrop-blur-[2px]">
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="call-plan-title"
+          className="w-full max-w-md border border-carbon-blue/15 bg-white"
+        >
+          <header className="flex items-center justify-between border-b border-carbon-blue/10 px-5 py-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/80">
+                Today
+              </p>
+              <h2 id="call-plan-title" className="mt-1 text-sm font-semibold text-carbon-blue">
+                Schedule follow-up call
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="border border-carbon-blue/10 p-1.5 text-carbon-blue/50 hover:text-carbon-blue"
+            >
+              <X className="size-4" />
+            </button>
+          </header>
+          <div className="grid gap-4 px-5 py-4">
+            <div>
+              <p className={LABEL}>Person</p>
+              {personLabel ? (
+                <p className="mt-1 text-sm font-semibold text-carbon-blue">{personLabel}</p>
+              ) : (
+                <select
+                  value={contactIds[0] ?? ""}
+                  onChange={(event) => setContactIds(event.target.value ? [event.target.value] : [])}
+                  className={INPUT}
+                >
+                  <option value="">Choose a person</option>
+                  {(contacts.length ? contacts : contactPool).map((contact) => (
+                    <option key={contact.ContactID} value={contact.ContactID}>
+                      {contact.Title?.trim() || getContactDisplayName(contact)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {companyTitle ? (
+                <div className="mt-3">
+                  <p className={LABEL}>Company</p>
+                  <p className="mt-1 text-sm text-carbon-blue">{companyTitle}</p>
+                </div>
+              ) : null}
+              {personLabel || contactIds[0] ? (
+                <div className="mt-3">
+                  <p className={LABEL}>Phone</p>
+                  <p className="mt-1 text-sm text-carbon-blue">
+                    {callPhone || "No phone on the record"}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={LABEL}>Day</span>
+                <RegionalDateInput
+                  value={date}
+                  onValueChange={(next) => {
+                    setDate(next);
+                    setEndDate(next);
+                  }}
+                  className={INPUT}
+                />
+              </label>
+              <label className="block">
+                <span className={LABEL}>Time</span>
+                <RegionalTimeInput value={time} onValueChange={setTime} className={INPUT} />
+              </label>
+            </div>
+            {!date || !time ? (
+              <p className="text-[13px] text-carbon-blue">Add a day and a time.</p>
+            ) : null}
+            <label className="block">
+              <span className={LABEL}>Notes</span>
+              <textarea
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                rows={4}
+                className={TEXTAREA}
+              />
+            </label>
+            {assignmentNote ? (
+              <p className="text-[13px] text-carbon-blue/70">{assignmentNote}</p>
+            ) : null}
+            {contactIds.length === 0 ? (
+              <p className="text-[13px] text-carbon-blue">
+                Choose the person before scheduling the call.
+              </p>
+            ) : null}
+            {error ? <p className="text-[13px] text-thermal-red">{error}</p> : null}
+          </div>
+          <footer className="flex items-center justify-end gap-2 border-t border-carbon-blue/10 px-5 py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-2 text-[13px] font-semibold text-carbon-blue/70"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!canSave || saving}
+              onClick={() => void handleSubmit()}
+              className="rounded-md bg-upcycle-orange px-3 py-2 text-[13px] font-semibold text-primary-foreground active:scale-[0.98] disabled:opacity-40"
+            >
+              {saving ? "Scheduling…" : "Schedule follow-up call"}
+            </button>
+          </footer>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-carbon-blue/40 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col border border-carbon-blue/15 bg-white shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="activity-plan-title"
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col border border-carbon-blue/15 bg-white shadow-2xl"
+      >
         <header className="flex items-center justify-between border-b border-carbon-blue/10 px-5 py-3">
-          <h2 className="text-sm font-semibold text-carbon-blue">
+          <h2 id="activity-plan-title" className="text-sm font-semibold text-carbon-blue">
             {timing === "done" ? "Log an activity" : "Plan an activity"}
           </h2>
           <button
@@ -814,7 +1024,7 @@ function ActivityForm({
               >
                 {ACTIVITY_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.type} value={opt.type}>
-                    {opt.emoji} {opt.label}
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -1040,15 +1250,24 @@ function ActivityForm({
                     </div>
                   </div>
                   {meetingMode === "fixed" ? (
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-carbon-blue/80">
-                      <input
-                        type="checkbox"
-                        checked={sendCalendarInvite}
-                        onChange={(e) => setSendCalendarInvite(e.target.checked)}
-                        className="size-3.5 accent-upcycle-orange"
-                      />
-                      Also create Outlook / Teams calendar invite for attendees
-                    </label>
+                    <div className="space-y-1">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-carbon-blue/80">
+                        <input
+                          type="checkbox"
+                          checked={sendCalendarInvite}
+                          onChange={(e) => setSendCalendarInvite(e.target.checked)}
+                          className="size-3.5 accent-upcycle-orange"
+                        />
+                        Also create Outlook / Teams calendar invite for attendees
+                      </label>
+                      {sendCalendarInvite &&
+                      selectedContacts.some((c) => !c.Email?.trim()) ? (
+                        <p className="pl-5 text-[11px] text-amber-800">
+                          {selectedContacts.filter((c) => !c.Email?.trim()).length} selected
+                          contact(s) have no email address and will not receive an Outlook invite.
+                        </p>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -1382,7 +1601,7 @@ function ActivityForm({
                       <option value="">None</option>
                       {pipelines.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.code ?? p.id} — {p.assetName}
+                          {p.assetName?.trim() || p.code?.trim() || "Opportunity"}
                         </option>
                       ))}
                     </select>
@@ -1587,6 +1806,82 @@ function ActivityForm({
               ) : null}
             </div>
           )}
+
+          {outlookPartialFailure ? (
+            <div className="border border-amber-300 bg-amber-50/80 p-3 text-[12px] text-amber-950">
+              <p className="font-semibold">
+                Saved in SmartCRM ({outlookPartialFailure.activity.ActivityID}), but Outlook invite was not sent
+              </p>
+              <p className="mt-1 text-amber-900">{outlookPartialFailure.message}</p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {outlookPartialFailure.reconsentUrl ? (
+                  <a
+                    href={outlookPartialFailure.reconsentUrl}
+                    className="border border-upcycle-orange bg-upcycle-orange px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                  >
+                    Reconnect Microsoft 365
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={retryingOutlook}
+                  onClick={async () => {
+                    setRetryingOutlook(true);
+                    try {
+                      const res = await fetch(
+                        `/api/activities/${encodeURIComponent(outlookPartialFailure.activity.ActivityID)}/schedule-teams`,
+                        {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            title: outlookPartialFailure.title,
+                            body: outlookPartialFailure.body,
+                            isOnlineMeeting: activityType === "TEAMS_MEETING",
+                          }),
+                        },
+                      );
+                      const data = (await res.json().catch(() => null)) as {
+                        ok?: boolean;
+                        activity?: import("@/types/activity").Activity;
+                        error?: string;
+                        reconsentUrl?: string;
+                      } | null;
+                      if (res.ok && data?.ok) {
+                        onCreated(data.activity ?? outlookPartialFailure.activity);
+                        onClose();
+                      } else {
+                        setOutlookPartialFailure((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                activity: data?.activity ?? prev.activity,
+                                message: data?.error || prev.message,
+                                reconsentUrl: data?.reconsentUrl ?? prev.reconsentUrl,
+                              }
+                            : null,
+                        );
+                      }
+                    } finally {
+                      setRetryingOutlook(false);
+                    }
+                  }}
+                  className="border border-carbon-blue/25 bg-white px-3 py-1 text-[11px] font-semibold text-carbon-blue hover:border-upcycle-orange disabled:opacity-50"
+                >
+                  {retryingOutlook ? "Retrying…" : "Retry Outlook invite"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreated(outlookPartialFailure.activity);
+                    onClose();
+                  }}
+                  className="text-[11px] font-medium text-carbon-blue/70 underline hover:text-carbon-blue"
+                >
+                  Keep in SmartCRM only
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {error ? <p className="text-[12px] text-orange-800">{error}</p> : null}
         </div>

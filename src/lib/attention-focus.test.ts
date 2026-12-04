@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   attentionImpact,
+  attentionSortLine,
+  attentionStatusLabel,
   attentionSummaryLine,
   countUpcomingTasks,
   dedupeAttentionByCompany,
@@ -9,7 +11,11 @@ import {
   dedupeQueueByCompany,
 } from "./attention-focus";
 import type { Activity } from "@/types/activity";
-import { groupAttentionBySeverity, type AttentionItem } from "@/types/attention-item";
+import {
+  groupAttentionBySeverity,
+  sortAttentionItems,
+  type AttentionItem,
+} from "@/types/attention-item";
 
 function item(partial: Partial<AttentionItem> & { id: string }): AttentionItem {
   return {
@@ -56,7 +62,10 @@ describe("headline and summary share one set", () => {
       ]),
     );
     assert.equal(queue.urgent.length, 1);
-    assert.equal(attentionSummaryLine(queue), "1 more need attention soon · 1 waiting on others.");
+    assert.equal(
+      attentionSummaryLine(queue),
+      "1 more need attention soon · 1 waiting on someone else.",
+    );
   });
 
   it("stays silent when the headline already says everything", () => {
@@ -110,6 +119,65 @@ describe("attentionImpact", () => {
       ),
     );
     assert.ok(texts.size >= 8);
+  });
+});
+
+describe("quiet rows on Today", () => {
+  it("labels a cooling relationship quiet and keeps a commitment urgent", () => {
+    assert.equal(
+      attentionStatusLabel(item({ id: "q", ruleId: "no_recent_contact", severity: "urgent" })),
+      "Quiet",
+    );
+    assert.equal(
+      attentionStatusLabel(item({ id: "p", ruleId: "overdue_followup", severity: "urgent" })),
+      "Urgent",
+    );
+  });
+
+  it("puts a commitment above quiet rows and orders those rows by days since contact", () => {
+    const rows = sortAttentionItems([
+      item({
+        id: "alex",
+        sourceObjectName: "Alexandre",
+        severity: "urgent",
+        ruleId: "no_recent_contact",
+        daysSinceContact: 74,
+      }),
+      item({
+        id: "eco",
+        sourceObjectName: "Ecopro",
+        severity: "urgent",
+        ruleId: "no_recent_contact",
+        daysSinceContact: 227,
+      }),
+      item({
+        id: "promise",
+        sourceObjectName: "Promise",
+        severity: "needs_attention",
+        ruleId: "overdue_followup",
+        dueDate: "2026-12-01",
+      }),
+    ]);
+    assert.deepEqual(
+      rows.map((row) => row.id),
+      ["promise", "eco", "alex"],
+    );
+  });
+
+  it("says the subtitle in the order the rows use", () => {
+    assert.equal(
+      attentionSortLine([
+        item({ id: "q", ruleId: "no_recent_contact", daysSinceContact: 80 }),
+      ]),
+      "Sorted by days since contact.",
+    );
+    assert.equal(
+      attentionSortLine([
+        item({ id: "p", ruleId: "due_today", dueDate: "2026-12-04" }),
+        item({ id: "q", ruleId: "no_recent_contact", daysSinceContact: 80 }),
+      ]),
+      "Commitments first. Undated quiet relationships by days since contact.",
+    );
   });
 });
 

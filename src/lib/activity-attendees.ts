@@ -30,6 +30,9 @@ function attendeeRefs(activity: Activity): AttendeeRef[] {
     refs.push({ name: trimmed, contactId: contactId?.trim() || undefined });
   };
 
+  for (const id of activity.LinkedContactIds ?? []) {
+    add(undefined, id);
+  }
   add(activity.Contact?.Title);
   for (const linked of activity.LinkedContacts ?? []) {
     add(linked.Title);
@@ -57,26 +60,26 @@ function contactMatches(
   );
 }
 
-/** Real work emails only — never invent an address for a calendar invite. */
+/**
+ * Real work emails only — never invent an address for a calendar invite.
+ * Searches across ALL companies so multi-company meetings never drop attendees from secondary companies.
+ */
 export function resolveActivityAttendeeEmails(
   activity: Activity,
   companies: Company[],
 ): string[] {
-  const company =
-    companies.find((row) => row.Title === activity.Company?.Title) ??
-    companies.find((row) =>
-      row.contacts.some((contact) =>
-        attendeeRefs(activity).some((ref) => contactMatches(contact, ref)),
-      ),
-    );
-  const pool = company
-    ? company.contacts
+  const preferredCompany = companies.find((row) => row.Title === activity.Company?.Title);
+  const allContacts = preferredCompany
+    ? [
+        ...preferredCompany.contacts,
+        ...companies.filter((row) => row !== preferredCompany).flatMap((row) => row.contacts),
+      ]
     : companies.flatMap((row) => row.contacts);
 
   const emails: string[] = [];
   const seen = new Set<string>();
   for (const ref of attendeeRefs(activity)) {
-    const match = pool.find((contact) => contactMatches(contact, ref));
+    const match = allContacts.find((contact) => contactMatches(contact, ref));
     const email = match?.Email?.trim().toLowerCase();
     if (!email || !email.includes("@") || seen.has(email)) continue;
     seen.add(email);

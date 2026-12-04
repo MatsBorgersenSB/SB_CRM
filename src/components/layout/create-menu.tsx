@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarPlus,
+  Video,
   ChevronRight,
   FilePlus2,
   FileSpreadsheet,
@@ -132,6 +133,13 @@ function CompanyPicker({
             ))}
           </ul>
         )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-3 text-[13px] font-semibold text-carbon-blue/70"
+        >
+          Cancel
+        </button>
       </div>
     </div>
   );
@@ -331,8 +339,8 @@ export function CreateMenu({
   const triggerClass =
     variant === "sidebar"
       ? cn(
-          "flex w-full items-center justify-center gap-2 rounded-md border border-upcycle-orange bg-upcycle-orange px-2.5 py-2 md:justify-start",
-          "text-left text-xs font-semibold text-white transition-colors hover:bg-upcycle-orange/90",
+          "flex w-full items-center justify-center gap-2 rounded-md border border-border/60 px-2.5 py-2 md:justify-start",
+          "text-left text-xs font-semibold text-foreground transition-colors hover:bg-muted/80",
         )
       : cn(
           "inline-flex shrink-0 items-center gap-1.5 border border-upcycle-orange bg-upcycle-orange px-3 py-1.5",
@@ -404,7 +412,7 @@ export function CreateMenu({
                     setCreatingMeeting(true);
                   }}
                 >
-                  <CalendarPlus className="size-3.5 text-upcycle-orange" strokeWidth={2} />
+                  <Video className="size-3.5 text-upcycle-orange" strokeWidth={2} />
                   Meeting
                 </button>
                 <button
@@ -465,7 +473,7 @@ export function CreateMenu({
                       onClick={() => runDocument({ kind: "other" })}
                     >
                       <FilePlus2 className="size-3.5" strokeWidth={2} />
-                      Other SmartDoc…
+                      Other document…
                     </button>
                   </div>
                 ) : null}

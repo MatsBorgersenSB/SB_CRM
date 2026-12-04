@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Pencil, Trash2, Video } from "lucide-react";
+import { Check, ExternalLink, Pencil, RefreshCw, Trash2, Unlink, Video } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Activity } from "@/types/activity";
 import type { CommercialPackage } from "@/types/commercial-package";
@@ -82,25 +82,46 @@ export function ActivityBriefingView({
     setActivity(activityProp);
   }
 
+  const [calendarRefreshNotice, setCalendarRefreshNotice] = useState<string | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+
+  const isCalendarLinked = Boolean(
+    activity.CalendarBinding?.isLinked || activity.OutlookICalUid || activity.TeamsEventId,
+  );
+
+  // Only refresh ALREADY-LINKED activities via throttled ETag endpoint (never fuzzy-link unlinked ones)
   useEffect(() => {
-    const type = activityProp.ActivityType.toLowerCase();
-    if (!type.includes("meeting")) return;
-    if (activityProp.TeamsJoinUrl && activityProp.TeamsEventId) return;
+    const alreadyLinked = Boolean(
+      activityProp.CalendarBinding?.isLinked ||
+        activityProp.OutlookICalUid ||
+        activityProp.TeamsEventId,
+    );
+    if (!alreadyLinked) return;
     let cancelled = false;
-    void fetch(`/api/activities/${encodeURIComponent(activityProp.ActivityID)}/sync-outlook`, {
-      method: "POST",
-    })
+    void fetch(
+      `/api/calendar/links/${encodeURIComponent(activityProp.ActivityID)}/refresh`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: false }),
+      },
+    )
       .then(async (response) => {
         if (!response.ok) return null;
         return (await response.json()) as {
-          linked?: boolean;
-          alreadyLinked?: boolean;
+          refreshed?: boolean;
+          changedFields?: string[];
           activity?: Activity;
         };
       })
       .then((payload) => {
-        if (cancelled || !payload?.linked || payload.alreadyLinked || !payload.activity) return;
+        if (cancelled || !payload?.refreshed || !payload.activity) return;
         setActivity(payload.activity);
+        if (payload.changedFields && payload.changedFields.length > 0) {
+          setCalendarRefreshNotice(
+            `Updated from Outlook (${payload.changedFields.join(", ")}).`,
+          );
+        }
         router.refresh();
       })
       .catch(() => undefined);
@@ -109,11 +130,102 @@ export function ActivityBriefingView({
     };
   }, [
     activityProp.ActivityID,
-    activityProp.ActivityType,
+    activityProp.CalendarBinding?.isLinked,
+    activityProp.OutlookICalUid,
     activityProp.TeamsEventId,
-    activityProp.TeamsJoinUrl,
     router,
   ]);
+
+  const handleManualRefreshFromOutlook = useCallback(async () => {
+    setCalendarBusy(true);
+    setCalendarRefreshNotice(null);
+    try {
+      const res = await fetch(
+        `/api/calendar/links/${encodeURIComponent(activity.ActivityID)}/refresh`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ force: true }),
+        },
+      );
+      const data = (await res.json().catch(() => null)) as {
+        refreshed?: boolean;
+        changedFields?: string[];
+        errorMessage?: string;
+        activity?: Activity;
+      } | null;
+      if (data?.activity) setActivity(data.activity);
+      if (!res.ok || data?.errorMessage) {
+        setCalendarRefreshNotice(data?.errorMessage || "Could not refresh from Outlook.");
+      } else if (data?.changedFields && data.changedFields.length > 0) {
+        setCalendarRefreshNotice(
+          `Updated from Outlook (${data.changedFields.join(", ")}).`,
+        );
+        router.refresh();
+      } else {
+        setCalendarRefreshNotice("Up to date with Outlook.");
+      }
+    } finally {
+      setCalendarBusy(false);
+    }
+  }, [activity.ActivityID, router]);
+
+  const handleUnlinkFromOutlook = useCallback(async () => {
+    setCalendarBusy(true);
+    setCalendarRefreshNotice(null);
+    try {
+      const res = await fetch(
+        `/api/calendar/links/${encodeURIComponent(activity.ActivityID)}`,
+        { method: "DELETE" },
+      );
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        activity?: Activity;
+        message?: string;
+      } | null;
+      if (res.ok && data?.activity) {
+        setActivity(data.activity);
+        setCalendarRefreshNotice("Unlinked from SmartCRM (Outlook meeting kept intact).");
+        router.refresh();
+      } else {
+        setCalendarRefreshNotice(data?.message || "Could not unlink from Outlook.");
+      }
+    } finally {
+      setCalendarBusy(false);
+    }
+  }, [activity.ActivityID, router]);
+
+  const handleRetryOutlookCreate = useCallback(async () => {
+    setCalendarBusy(true);
+    setCalendarRefreshNotice(null);
+    try {
+      const res = await fetch(
+        `/api/activities/${encodeURIComponent(activity.ActivityID)}/schedule-teams`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: activity.Subject,
+            body: activity.ActivityDescription,
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        activity?: Activity;
+        error?: string;
+      } | null;
+      if (data?.activity) setActivity(data.activity);
+      if (res.ok && data?.ok) {
+        setCalendarRefreshNotice("Created Outlook calendar invite and linked to SmartCRM.");
+        router.refresh();
+      } else {
+        setCalendarRefreshNotice(data?.error || "Could not create Outlook calendar invite.");
+      }
+    } finally {
+      setCalendarBusy(false);
+    }
+  }, [activity.ActivityDescription, activity.ActivityID, activity.Subject, router]);
 
   const assigneeOptions = useMemo(
     () =>
@@ -267,6 +379,83 @@ export function ActivityBriefingView({
           </p>
         ) : null}
       </div>
+
+      {/* Meeting Schedule & Invitees — Outlook calendar boundary */}
+      {isCalendarLinked || activity.CalendarSyncState === "outlook_create_failed" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-carbon-blue/10 bg-carbon-blue/[0.02] px-3.5 py-2.5 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/65">
+              Meeting Schedule &amp; Invitees
+            </span>
+            {activity.CalendarSyncState === "cancelled_in_outlook" ? (
+              <span className="border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-900">
+                Cancelled in Outlook
+              </span>
+            ) : activity.CalendarSyncState === "removed_from_outlook" ? (
+              <span className="border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-900">
+                Removed from Outlook
+              </span>
+            ) : activity.CalendarSyncState === "outlook_create_failed" ? (
+              <span className="border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-900">
+                Outlook invite not sent
+              </span>
+            ) : (
+              <span className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-800">
+                Synced from Outlook
+              </span>
+            )}
+            {calendarRefreshNotice ? (
+              <span className="text-[11.5px] text-carbon-blue/70">{calendarRefreshNotice}</span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {activity.CalendarSyncState === "outlook_create_failed" ? (
+              <button
+                type="button"
+                disabled={calendarBusy}
+                onClick={() => void handleRetryOutlookCreate()}
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-upcycle-orange hover:underline disabled:opacity-50"
+              >
+                <RefreshCw className={`size-3 ${calendarBusy ? "animate-spin" : ""}`} />
+                Retry Outlook invite
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={calendarBusy}
+                  onClick={() => void handleManualRefreshFromOutlook()}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-carbon-blue/70 hover:text-carbon-blue disabled:opacity-50"
+                >
+                  <RefreshCw className={`size-3 ${calendarBusy ? "animate-spin" : ""}`} />
+                  Refresh from Outlook
+                </button>
+                {activity.CalendarBinding?.webLink || activity.TeamsWebLink ? (
+                  <a
+                    href={activity.CalendarBinding?.webLink || activity.TeamsWebLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-carbon-blue/70 hover:text-upcycle-orange"
+                  >
+                    <ExternalLink className="size-3" />
+                    Open in Outlook to edit
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={calendarBusy}
+                  onClick={() => void handleUnlinkFromOutlook()}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-carbon-blue/55 hover:text-red-600 disabled:opacity-50"
+                >
+                  <Unlink className="size-3" />
+                  Unlink from SmartCRM (keeps Outlook meeting)
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
 
       {assigneeOptions.length > 0 ? (
         <div className="flex flex-col gap-3 border border-carbon-blue/10 bg-carbon-blue/[0.02] px-4 py-3">

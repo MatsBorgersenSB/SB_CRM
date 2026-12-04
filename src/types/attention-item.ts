@@ -52,6 +52,8 @@ export type AttentionItem = {
   /** Optional contact context for compose/call actions. */
   contactEmail?: string;
   contactPhone?: string;
+  /** Days since the last real contact. Set on quiet relationships so Today can order them. */
+  daysSinceContact?: number;
 };
 
 export type AttentionActionKind =
@@ -82,7 +84,7 @@ export type AttentionQueue = {
 
 export const ATTENTION_SEVERITY_LABELS: Record<AttentionSeverity, string> = {
   urgent: "Urgent",
-  needs_attention: "Needs Attention",
+  needs_attention: "Needs attention",
   waiting: "Waiting",
   healthy: "Healthy",
   completed: "Completed",
@@ -147,15 +149,44 @@ export function isExternalAttentionHref(href: string): boolean {
   );
 }
 
+function attentionLane(item: AttentionItem): number {
+  if (item.ruleId === "overdue_followup" || item.ruleId === "due_today") return 0;
+  return 1;
+}
+
+function isQuietRule(ruleId: string): boolean {
+  return ruleId === "no_recent_contact" || ruleId === "maintain_momentum";
+}
+
+function quietDays(item: AttentionItem): number {
+  if (typeof item.daysSinceContact === "number" && Number.isFinite(item.daysSinceContact)) {
+    return item.daysSinceContact;
+  }
+  const match = /(\d+)\s+days/.exec(item.recommendation);
+  return match ? Number(match[1]) : 0;
+}
+
+function byDueDate(a: AttentionItem, b: AttentionItem): number {
+  if (a.dueDate && b.dueDate) {
+    return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+  }
+  if (a.dueDate) return -1;
+  if (b.dueDate) return 1;
+  return 0;
+}
+
 export function sortAttentionItems(items: AttentionItem[]): AttentionItem[] {
   return [...items].sort((a, b) => {
+    const laneDiff = attentionLane(a) - attentionLane(b);
+    if (laneDiff !== 0) return laneDiff;
     const severityDiff = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
     if (severityDiff !== 0) return severityDiff;
-    if (a.dueDate && b.dueDate) {
-      return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+    const dueDiff = byDueDate(a, b);
+    if (dueDiff !== 0) return dueDiff;
+    if (isQuietRule(a.ruleId) && isQuietRule(b.ruleId)) {
+      const daysDiff = quietDays(b) - quietDays(a);
+      if (daysDiff !== 0) return daysDiff;
     }
-    if (a.dueDate) return -1;
-    if (b.dueDate) return 1;
     // Node defaults to nb-NO and the browser to en-US. A bare localeCompare
     // puts Å/Ø names in different places on each side and the row icons fail hydration.
     const nameDiff = a.sourceObjectName.localeCompare(b.sourceObjectName, "nb");

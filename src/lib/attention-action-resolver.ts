@@ -3,8 +3,6 @@ import type { AttentionAction, AttentionItem } from "@/types/attention-item";
 import { company360Href } from "@/types/company-360";
 import { deal360Href } from "@/types/relationship-navigation";
 
-const MEETING_SUBJECT = "Follow-up meeting";
-
 /**
  * Resolves executable actions for an attention item.
  * Maps rule signals → draft email, schedule meeting, navigate, etc.
@@ -25,20 +23,12 @@ export function resolveAttentionActions(item: AttentionItem): AttentionAction[] 
   };
 
   const pushScheduleMeeting = () => {
-    if (email) {
-      actions.push({
-        kind: "schedule_meeting",
-        label: "Schedule Meeting",
-        href: outlookComposeHref(email, MEETING_SUBJECT),
-        email,
-      });
-    } else {
-      actions.push({
-        kind: "schedule_meeting",
-        label: "Schedule Meeting",
-        href: item.href,
-      });
-    }
+    actions.push({
+      kind: "schedule_meeting",
+      label: "Schedule meeting",
+      href: item.href,
+      email,
+    });
   };
 
   switch (item.ruleId) {

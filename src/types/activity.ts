@@ -333,8 +333,47 @@ export type Activity = {
   TeamsWebLink?: string;
   /** True after Schedule Teams Meeting writes back — stops re-recommending the same action. */
   TeamsScheduled?: boolean;
+  /** Cross-mailbox Outlook iCalUId for canonical calendar deduplication. */
+  OutlookICalUid?: string | null;
+  /** `"single"` for singleInstance events, or UTC `originalStart` for recurring occurrences. */
+  OutlookRecurrenceInstanceKey?: string | null;
+  /** Calendar synchronization lifecycle state. */
+  CalendarSyncState?:
+    | "pending_outlook_create"
+    | "linked"
+    | "outlook_create_failed"
+    | "cancelled_in_outlook"
+    | "removed_from_outlook"
+    | null;
+  /** Canonical Contact Registry IDs (`CT-...` and Prisma UUIDs) linked via ActivityContact. */
+  LinkedContactIds?: string[];
+  /** Explicitly attached Company IDs (`ActivityCompany` + `Activity.companyId`). */
+  ExplicitCompanyIds?: string[];
+  /** Companies derived from linked Contacts' registered `companyId` + opportunity company. */
+  DerivedCompanyIds?: string[];
+  /** Compact Outlook calendar binding & sync status summary for UI surfaces. */
+  CalendarBinding?: CalendarBindingSummary | null;
+  /** Raw snapshot of Outlook invitees from last Outlook -> CRM refresh (never fabricates Contacts). */
+  OutlookAttendeesSnapshot?: OutlookAttendeeSnapshotItem[];
   /** FS-023 — Interactive multi-slot meeting proposal & auto-booking state. */
   SlotProposal?: MeetingSlotProposal | null;
+};
+
+export type CalendarBindingSummary = {
+  isLinked: boolean;
+  isOrganizer: boolean;
+  lastSyncedAt: string | null;
+  lastSyncStatus: "ok" | "reconsent_required" | "not_found" | "cancelled" | "error" | string;
+  lastSyncErrorCode?: string | null;
+  webLink?: string | null;
+  joinUrl?: string | null;
+};
+
+export type OutlookAttendeeSnapshotItem = {
+  email: string;
+  name: string;
+  type: string;
+  responseStatus?: string | null;
 };
 
 export type MeetingSlotOption = {
@@ -409,6 +448,8 @@ export type CreateActivityInput = Pick<
   Deal?: SharePointLookup | { DealID: string } | null;
   ProjectId?: string | null;
   ProjectName?: string | null;
+  LinkedContactIds?: string[];
+  ExplicitCompanyIds?: string[];
   ActivityOwner?: SharePointPerson | null;
   EventDetails?: ActivityEventDetails | null;
   IsAiProposed?: boolean;

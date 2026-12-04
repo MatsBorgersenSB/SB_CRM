@@ -1575,6 +1575,108 @@ export function resolveDevDisplayName(searchParams: URLSearchParams): string | n
   return name || null;
 }
 
+export type OutlookAppointmentContext = {
+  isAppointment: boolean;
+  eventId: string | null;
+  subject: string | null;
+  outlookHost: string | null;
+  isUnsavedDraft: boolean;
+};
+
+/**
+ * Detect whether the active Outlook item is a calendar appointment in Read mode
+ * and return its normalized REST eventId (plus dev query-param fallback for local testing).
+ */
+export async function resolveOutlookAppointmentContext(): Promise<OutlookAppointmentContext> {
+  if (typeof window === "undefined") {
+    return {
+      isAppointment: false,
+      eventId: null,
+      subject: null,
+      outlookHost: null,
+      isUnsavedDraft: false,
+    };
+  }
+
+  // Dev / preview override via query params (?itemType=appointment&eventId=...)
+  const params = new URLSearchParams(window.location.search);
+  const devEventId = params.get("eventId")?.trim() || null;
+  const devItemType = params.get("itemType")?.trim().toLowerCase() || "";
+  if (devEventId || devItemType === "appointment") {
+    return {
+      isAppointment: true,
+      eventId: devEventId ? toGraphRestMessageId(devEventId) || devEventId : null,
+      subject: params.get("subject")?.trim() || null,
+      outlookHost: "dev-preview",
+      isUnsavedDraft: !devEventId,
+    };
+  }
+
+  const office = await whenOfficeReady(4_000);
+  if (!office?.context?.mailbox?.item) {
+    return {
+      isAppointment: false,
+      eventId: null,
+      subject: null,
+      outlookHost: null,
+      isUnsavedDraft: false,
+    };
+  }
+
+  try {
+    const mailbox = office.context.mailbox;
+    const item = mailbox.item as Office.MailboxItem & {
+      itemType?: string;
+      itemId?: string;
+      subject?: string | { getAsync?: unknown };
+    };
+    const itemType = String(item.itemType ?? "").toLowerCase();
+    const isAppointment = itemType === "appointment";
+    if (!isAppointment) {
+      return {
+        isAppointment: false,
+        eventId: null,
+        subject: null,
+        outlookHost: null,
+        isUnsavedDraft: false,
+      };
+    }
+
+    const rawItemId = typeof item.itemId === "string" ? item.itemId.trim() : "";
+    const hostName =
+      (mailbox as { diagnostics?: { hostName?: string } }).diagnostics?.hostName ?? null;
+    let normalizedId: string | null = null;
+    if (rawItemId) {
+      if (mailboxHostUsesRestItemIds(hostName)) {
+        normalizedId = rawItemId;
+      } else {
+        normalizedId = toGraphRestMessageId(rawItemId) || rawItemId;
+      }
+    }
+
+    const subject = typeof item.subject === "string" ? item.subject.trim() || null : null;
+    const diagnosticsHost =
+      (office.context as { diagnostics?: { hostName?: string; platform?: string } }).diagnostics
+        ?.platform ?? "outlook";
+
+    return {
+      isAppointment: true,
+      eventId: normalizedId,
+      subject,
+      outlookHost: String(diagnosticsHost),
+      isUnsavedDraft: !normalizedId,
+    };
+  } catch {
+    return {
+      isAppointment: false,
+      eventId: null,
+      subject: null,
+      outlookHost: null,
+      isUnsavedDraft: false,
+    };
+  }
+}
+
 export function buildSmartCrmUrl(path: string): string {
   const base = resolvePublicAppOrigin();
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;

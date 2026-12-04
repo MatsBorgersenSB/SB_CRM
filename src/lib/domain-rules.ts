@@ -62,3 +62,39 @@ export function isInternalEmail(email: string): boolean {
 export function isExternalEmail(email: string): boolean {
   return !isInternalEmail(email);
 }
+
+const FREE_MAIL_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "hotmail.no",
+  "live.com",
+  "live.no",
+  "msn.com",
+  "icloud.com",
+  "me.com",
+  "mac.com",
+  "yahoo.com",
+  "yahoo.no",
+  "proton.me",
+  "protonmail.com",
+  "aol.com",
+  "gmx.com",
+  "gmx.de",
+  "web.de",
+  "mail.com",
+  "fastmail.com",
+  "online.no",
+]);
+
+/**
+ * True when a domain (or email address's domain) is a consumer/free-mail provider
+ * that must never be used to infer or auto-create a Company.
+ */
+export function isFreeMailDomain(domainOrEmail: string): boolean {
+  const domain = domainOrEmail.includes("@")
+    ? extractEmailDomain(domainOrEmail)
+    : normalizeDomain(domainOrEmail);
+  return Boolean(domain && FREE_MAIL_DOMAINS.has(domain));
+}

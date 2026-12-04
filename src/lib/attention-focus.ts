@@ -2,6 +2,7 @@ import type { Activity } from "@/types/activity";
 import type { AttentionItem, AttentionQueue } from "@/types/attention-item";
 import { isFollowUpOpen } from "@/lib/activity-utils";
 import {
+  ATTENTION_SEVERITY_LABELS,
   flattenAttentionQueue,
   groupAttentionBySeverity,
   sortAttentionItems,
@@ -55,8 +56,78 @@ export function attentionSummaryLine(queue: AttentionQueue): string | undefined 
     parts.push(`${overdue} ${overdue === 1 ? "is an overdue commitment" : "are overdue commitments"}`);
   }
   if (urgent > 0 && needs > 0) parts.push(`${needs} more need attention soon`);
-  if (waiting > 0) parts.push(`${waiting} waiting on others`);
+  if (waiting > 0) {
+    parts.push(
+      `${waiting} waiting on someone else`,
+    );
+  }
   return parts.length > 0 ? `${parts.join(" · ")}.` : undefined;
+}
+
+/** Cooling calls are quiet relationships, not decisions. */
+export function isQuietRelationship(ruleId: string): boolean {
+  return ruleId === "no_recent_contact" || ruleId === "maintain_momentum";
+}
+
+/** The word on the row. Quiet relationships are not urgent. */
+export function attentionStatusLabel(item: Pick<AttentionItem, "ruleId" | "severity">): string {
+  if (isQuietRelationship(item.ruleId)) return "Quiet";
+  return ATTENTION_SEVERITY_LABELS[item.severity];
+}
+
+/** The sentence under the Today title. It names the order the rows actually use. */
+export function attentionSortLine(items: AttentionItem[]): string {
+  const quietUndated = items.some(
+    (item) => isQuietRelationship(item.ruleId) && !item.dueDate,
+  );
+  const commitment = items.some((item) => isCommitmentItem(item));
+  const other = items.some(
+    (item) => !isCommitmentItem(item) && !isQuietRelationship(item.ruleId),
+  );
+  if (quietUndated && !commitment && !other) {
+    return "Sorted by days since contact.";
+  }
+  if (commitment && quietUndated && !other) {
+    return "Commitments first. Undated quiet relationships by days since contact.";
+  }
+  if (quietUndated) {
+    return commitment
+      ? "Commitments first, then by importance and due date. Undated quiet relationships by days since contact."
+      : "Sorted by importance, then due date. Undated quiet relationships by days since contact.";
+  }
+  if (items.some((item) => item.dueDate)) {
+    return "Sorted by importance, then due date.";
+  }
+  return "Sorted by importance.";
+}
+
+/** The person and the company, in the same words the row, the form, and Set aside use. */
+export function attentionWho(item: {
+  objectType: string;
+  sourceObjectName: string;
+  companyName?: string;
+}): { person: string | null; company: string | null; label: string } {
+  const company = item.companyName?.trim() || null;
+  const person =
+    item.objectType === "Contact" ? item.sourceObjectName.trim() || null : null;
+  if (person && company && person.toLowerCase() !== company.toLowerCase()) {
+    return { person, company, label: `${person}, ${company}` };
+  }
+  if (person) return { person, company, label: person };
+  const name = company || item.sourceObjectName.trim();
+  return { person: null, company: name || null, label: name };
+}
+
+/** Visible verb. The first word stays capitalized. The rest are sentence case. */
+export function sentenceCaseAction(label: string): string {
+  const words = label.trim().split(/\s+/);
+  return words
+    .map((word, index) =>
+      index === 0
+        ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+        : word.toLowerCase(),
+    )
+    .join(" ");
 }
 
 /**

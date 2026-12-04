@@ -8,7 +8,7 @@ import {
   graphEventEndMs,
   graphEventStartMs,
   type GraphCalendarEvent,
-} from "@/lib/m365/calendar-events";
+} from "@/lib/m365/calendar-event-rules";
 import { getContactDisplayName } from "@/types/contact";
 
 function normalizeTitle(value: string): string {
@@ -183,36 +183,37 @@ export function buildActivityPatchFromCalendarEvent(
 
   const linked = [...(activity.LinkedContacts ?? [])];
   const stakeholders: ActivityStakeholder[] = [...(activity.Stakeholders ?? [])];
-  const seenNames = new Set(
-    [...linked.map((row) => row.Title.trim().toLowerCase()), ...stakeholders.map((row) => row.name.trim().toLowerCase())].filter(
-      Boolean,
-    ),
-  );
+  const linkedContactIds = new Set<string>(activity.LinkedContactIds ?? []);
   const seenIds = new Set(
-    stakeholders.map((row) => row.contactId?.trim().toLowerCase()).filter(Boolean) as string[],
+    [
+      ...linkedContactIds,
+      ...stakeholders.map((row) => row.contactId?.trim()).filter(Boolean) as string[],
+    ].map((id) => id.toLowerCase()),
   );
 
   let primary = activity.Contact;
 
+  // Reality First: only link attendees that already exist in the Contact Registry.
+  // Unmatched external emails require explicit user approval before becoming Contacts.
   for (const attendee of attendees) {
     if (isInternalEmail(attendee.email)) continue;
     const matched = contactByEmail(searchOrder, attendee.email);
-    const name = matched
-      ? matched.contact.Title.trim() || getContactDisplayName(matched.contact)
-      : attendee.name;
-    const contactId = matched?.contact.ContactID;
-    const nameKey = name.trim().toLowerCase();
+    if (!matched) continue;
+    const name = matched.contact.Title.trim() || getContactDisplayName(matched.contact);
+    const contactId = matched.contact.ContactID;
     const idKey = contactId?.trim().toLowerCase();
-    if ((idKey && seenIds.has(idKey)) || (nameKey && seenNames.has(nameKey))) continue;
-    if (idKey) seenIds.add(idKey);
-    if (nameKey) seenNames.add(nameKey);
-    linked.push({ Id: linked.length, Title: name });
+    if (idKey && seenIds.has(idKey)) continue;
+    if (idKey) {
+      seenIds.add(idKey);
+      linkedContactIds.add(contactId);
+    }
+    linked.push({ Id: matched.contact.id, Title: name });
     stakeholders.push({
       name,
-      role: matched?.contact.JobTitle?.trim() || "Meeting attendee",
+      role: matched.contact.JobTitle?.trim() || "Meeting attendee",
       contactId,
     });
-    if (matched && !primary?.Title) {
+    if (!primary?.Title) {
       primary = { Id: matched.contact.id, Title: name };
     }
   }
@@ -237,6 +238,7 @@ export function buildActivityPatchFromCalendarEvent(
     TeamsJoinUrl: joinUrl || activity.TeamsJoinUrl,
     TeamsWebLink: event.webLink?.trim() || activity.TeamsWebLink,
     LinkedContacts: linked,
+    LinkedContactIds: [...linkedContactIds],
     Stakeholders: stakeholders,
     Contact: primary ?? activity.Contact,
     DurationMinutes: duration,

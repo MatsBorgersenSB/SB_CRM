@@ -35,10 +35,10 @@ export const WORKSPACE_PANEL_SURFACE =
   "rounded-lg border border-carbon-blue/8 bg-white px-5 py-5";
 
 export const WORKSPACE_PANEL_HEADER_WRAPPER =
-  "shrink-0 border-b-2 border-carbon-blue/10 bg-carbon-blue/[0.02] px-6 py-4";
+  "shrink-0 border-b border-carbon-blue/10 bg-carbon-blue/[0.02] px-6 py-4";
 
 export const WORKSPACE_PANEL_HEADER_CLASS =
-  "flex items-center gap-2.5 text-xs font-bold uppercase tracking-[0.18em] text-carbon-blue sm:text-[13px]";
+  "flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/80";
 
 /**
  * Panel body scrolls with the page (WorkspaceMain), not inside itself.
@@ -68,7 +68,7 @@ export const WORKSPACE_TABLE_HEAD_ROW_CLASS =
  * Opaque surface so rows never show through while stuck.
  */
 export const WORKSPACE_TABLE_HEAD_CELL_CLASS =
-  "sticky top-0 z-30 bg-[var(--dashboard-surface,#ffffff)] px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider text-carbon-blue/75 shadow-[inset_0_-2px_0_0_rgba(15,45,66,0.12)]";
+  "sticky top-0 z-30 bg-[var(--dashboard-surface,#ffffff)] px-3 py-2.5 text-[13px] font-semibold text-carbon-blue/75 shadow-[inset_0_-1px_0_0_rgba(31,28,36,0.12)]";
 
 export const WORKSPACE_TABLE_BODY_ROW_CLASS =
   "border-b border-carbon-blue/10 last:border-b-0 transition-colors hover:bg-carbon-blue/[0.03]";

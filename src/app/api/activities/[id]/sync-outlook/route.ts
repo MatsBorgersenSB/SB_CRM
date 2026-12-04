@@ -1,49 +1,58 @@
 import { NextResponse } from "next/server";
-import { activityAlreadyOnTeams } from "@/lib/activity-attendees";
-import { linkMatchingOutlookEventToActivity } from "@/lib/m365/link-outlook-event-to-activity";
-import { readLiveCompanies } from "@/lib/prisma-data";
-import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
-import { getServerSharePointServices } from "@/services/sharepoint/factory";
+import { refreshLinkedActivity } from "@/lib/calendar-linking-service";
+import { getVerifiedSessionUser } from "@/lib/m365/session-graph-user";
 
 /**
  * POST /api/activities/[id]/sync-outlook
  *
- * Finds the Outlook/Teams calendar event that is already this activity
- * (same time, overlapping title / people) and writes join URL + attendees back.
+ * Refreshes an already-linked Activity from the authenticated user's Outlook
+ * calendar via CalendarLinkingService (90s TTL unless force=true, ETag-aware).
+ * Never auto-attaches unlinked activities by fuzzy matching.
  */
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const user = await getVerifiedSessionUser(request);
+  if (!user) {
+    return NextResponse.json(
+      {
+        linked: false,
+        refreshed: false,
+        errorCode: "unauthorized",
+        errorMessage: "Sign in with Microsoft 365 to sync Outlook meetings.",
+      },
+      { status: 401 },
+    );
+  }
+
   const { id } = await params;
+  const body = (await request.json().catch(() => ({}))) as { force?: boolean };
 
   try {
-    const { activities } = getServerSharePointServices();
-    const activity = await activities.getById(id);
-    if (
-      activity.TeamsJoinUrl &&
-      activity.TeamsEventId &&
-      activityAlreadyOnTeams(activity)
-    ) {
-      return NextResponse.json({
-        activity,
-        linked: true,
-        alreadyLinked: true,
-        joinUrl: activity.TeamsJoinUrl,
-        webLink: activity.TeamsWebLink,
-      });
-    }
+    const result = await refreshLinkedActivity({
+      activityId: id,
+      userAzureOid: user.azureOid,
+      force: Boolean(body.force),
+    });
 
-    const companies = await readLiveCompanies();
-    const result = await linkMatchingOutlookEventToActivity(activity, companies);
+    const isLinked = Boolean(
+      result.activity.CalendarBinding?.isLinked || result.activity.OutlookICalUid,
+    );
+
     return NextResponse.json({
-      activity: result.activity,
-      linked: result.linked,
-      alreadyLinked: false,
-      joinUrl: result.joinUrl,
-      webLink: result.webLink,
+      ...result,
+      linked: isLinked,
+      alreadyLinked: isLinked,
+      joinUrl: result.activity.TeamsJoinUrl,
+      webLink: result.activity.TeamsWebLink,
     });
   } catch (error) {
-    return sharePointErrorResponse(error);
+    const message = error instanceof Error ? error.message : "Failed to sync Outlook meeting.";
+    const status = /not found/i.test(message) ? 404 : 500;
+    return NextResponse.json(
+      { linked: false, refreshed: false, errorCode: "error", errorMessage: message },
+      { status },
+    );
   }
 }

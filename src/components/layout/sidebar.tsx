@@ -18,7 +18,6 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useSyncExternalStore } from "react";
-import { EnterpriseRoleBadge } from "@/components/auth/enterprise-role-badge";
 import { QuickActions } from "@/components/layout/quick-actions";
 import { M365MailSyncHeaderButton } from "@/components/m365/m365-mail-sync-header-button";
 import { useAuth } from "@/context/auth-context";
@@ -159,12 +158,9 @@ export function Sidebar() {
   }, []);
 
   return (
-    <aside className="flex w-14 shrink-0 flex-col md:w-52 border-r border-border/60 bg-card text-foreground">
-      <div className="hidden border-b border-border/60 px-4 py-4 md:block">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-semibold tracking-tight text-foreground">SmartCRM</p>
-          <EnterpriseRoleBadge accessRole={user.role} tone="light" />
-        </div>
+    <aside className="flex w-52 shrink-0 flex-col border-r border-border/60 bg-card text-foreground">
+      <div className="border-b border-border/60 px-4 py-4">
+        <p className="text-sm font-semibold tracking-tight text-foreground">SmartCRM</p>
       </div>
 
       <div className="flex flex-col gap-1.5 border-b border-border/60 px-1.5 py-3 md:px-3">
@@ -174,14 +170,14 @@ export function Sidebar() {
           aria-label="Search"
           title="Search"
           className={cn(
-            "flex w-full items-center justify-center gap-2 rounded-md border border-border/60 bg-muted/50 px-2.5 py-2 md:justify-start",
+            "flex w-full items-center justify-start gap-2 rounded-md border border-border/60 bg-muted/50 px-2.5 py-2",
             "text-left text-xs text-muted-foreground transition-colors",
             "hover:border-border hover:bg-accent/80 hover:text-foreground",
           )}
         >
           <Search className="size-3.5 shrink-0" strokeWidth={2} />
-          <span className="hidden flex-1 md:inline">Search…</span>
-          <kbd className="hidden font-mono text-[10px] md:inline text-muted-foreground/70">
+          <span className="flex-1">Search…</span>
+          <kbd className="font-mono text-[10px] text-muted-foreground/70">
             {isMac ? "⌘K" : "Ctrl+K"}
           </kbd>
         </button>
@@ -191,29 +187,18 @@ export function Sidebar() {
           aria-label="Ask SmartAssist"
           title="Ask SmartAssist"
           className={cn(
-            "flex w-full items-center justify-center gap-2 rounded-md border border-upcycle-orange/30 bg-upcycle-orange/[0.06] px-2.5 py-2 md:justify-start",
+            "flex w-full items-center justify-start gap-2 rounded-md border border-upcycle-orange/30 bg-upcycle-orange/[0.06] px-2.5 py-2",
             "text-left text-xs font-medium text-upcycle-orange transition-colors",
             "hover:bg-upcycle-orange/[0.12]",
           )}
         >
           <Sparkles className="size-3.5 shrink-0" strokeWidth={2} />
-          <span className="hidden flex-1 md:inline">Ask SmartAssist</span>
+          <span className="flex-1">Ask SmartAssist</span>
         </button>
-        <Link
-          href="/team"
-          title="Team"
-          className={cn(
-            "flex w-full items-center justify-center gap-2 rounded-md border border-upcycle-orange bg-upcycle-orange px-2.5 py-2 md:justify-start",
-            "text-left text-xs font-semibold text-white transition-opacity hover:opacity-90",
-          )}
-        >
-          <Handshake className="size-3.5 shrink-0" strokeWidth={2} />
-          <span className="hidden flex-1 md:inline">Team</span>
-        </Link>
         <QuickActions showMail={canAccessRoute(user.role, "/mail")} />
       </div>
 
-      <nav aria-label="Main" className="flex-1 overflow-y-auto px-1 py-3 md:px-2" onKeyDown={handleKeyDown}>
+      <nav aria-label="Main" className="flex-1 overflow-y-auto px-2 py-3" onKeyDown={handleKeyDown}>
         <ul className="flex flex-col gap-0.5">
           {visibleItems.map(({ label, icon: Icon, href, match, section }, index) => {
             const active = match ? match(pathname) : pathname === href;
@@ -231,9 +216,9 @@ export function Sidebar() {
                   title={label}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex w-full items-center justify-center gap-2.5 border-l-2 px-2.5 py-2 md:justify-start text-left text-xs tracking-tight transition-colors",
+                    "flex w-full items-center justify-start gap-2.5 border-l-2 px-2.5 py-2 text-left text-xs tracking-tight transition-colors",
                     active
-                      ? "border-primary bg-accent/80 font-medium text-foreground"
+                      ? "border-upcycle-orange bg-accent/80 font-medium text-upcycle-orange"
                       : "border-transparent text-muted-foreground hover:bg-muted/80 hover:text-foreground",
                   )}
                 >
@@ -241,7 +226,7 @@ export function Sidebar() {
                     className={cn("size-4 shrink-0", active ? "text-primary" : "")}
                     strokeWidth={1.75}
                   />
-                  <span className="hidden md:inline">{label}</span>
+                  <span>{label}</span>
                 </Link>
               </li>
             );

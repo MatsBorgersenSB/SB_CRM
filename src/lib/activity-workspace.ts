@@ -300,9 +300,10 @@ function buildSuggestionPreset(
     ActivityType: template?.type ?? "Task",
     Subject: template?.subject ?? item.suggestedAiAction,
     Summary: item.recommendation,
-    ActionRequired: template?.actionRequired ?? false,
+    ActivityDescription: item.recommendation,
+    ActionRequired: template?.type === "Phone Call" ? false : (template?.actionRequired ?? false),
     ActionStatus: "Planned",
-    NextAction: item.suggestedAiAction,
+    NextAction: template?.type === "Phone Call" ? "" : item.suggestedAiAction,
     NextActionDate: item.dueDate ?? "",
     Company: companyId ? { CompanyID: companyId } : null,
     Contact: context?.contactId ? { ContactID: context.contactId } : null,
@@ -328,7 +329,21 @@ export function buildSuggestedActivities(
     if (item.status !== "open") continue;
 
     const assistantKind = resolveAssistantKind(item);
-    const template = ACTIVITY_SUGGESTION_RULES[item.ruleId];
+    const ruled = ACTIVITY_SUGGESTION_RULES[item.ruleId];
+    const template =
+      assistantKind === "meeting"
+        ? {
+            type: "Teams Meeting" as ActivityType,
+            subject: ruled?.subject ?? "Schedule meeting",
+            actionRequired: true,
+          }
+        : assistantKind === "call" && !ruled
+          ? {
+              type: "Phone Call" as ActivityType,
+              subject: "Schedule follow-up call",
+              actionRequired: true,
+            }
+          : ruled;
     if (!template && assistantKind === "activity") continue;
 
     const key = `${item.ruleId}-${item.sourceObjectId}`;
@@ -349,6 +364,23 @@ export function buildSuggestedActivities(
   }
 
   return suggestions;
+}
+
+/** A Teams meeting the person confirms in the activity form. Not a mail compose. */
+export function attentionMeetingSuggestion(item: AttentionItem): SuggestedActivity {
+  return {
+    id: `meet-${item.id}`,
+    label: "Schedule meeting",
+    reason: item.recommendation,
+    severity: item.severity,
+    attentionItem: item,
+    assistantKind: "meeting",
+    preset: buildSuggestionPreset(item, {
+      type: "Teams Meeting",
+      subject: "Schedule meeting",
+      actionRequired: true,
+    }),
+  };
 }
 
 export function formatActivityTime(value: string): string {

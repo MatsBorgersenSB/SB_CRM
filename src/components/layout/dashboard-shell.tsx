@@ -2,9 +2,9 @@
 
 import { WorkspaceLoading } from "@/components/ui/workspace-feedback";
 
-import { Suspense, useMemo } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { MyAttentionPanel } from "@/components/attention/my-attention-panel";
 import { MyWorkPanel } from "@/components/attention/my-work-panel";
@@ -16,20 +16,45 @@ import { WorkspaceMain, WorkspaceStack } from "@/components/ui/workspace-main";
 import { IntelligenceLead } from "@/components/ui/intelligence-lead";
 import { WorkspacePanel } from "@/components/ui/smartcrm-icon";
 import { useAuth } from "@/context/auth-context";
-import { buildRelationshipCommandCenter, getWelcomeGreeting } from "@/lib/relationship-intelligence";
+import { buildRelationshipCommandCenter } from "@/lib/relationship-intelligence";
 import { buildAttentionQueue, topAttentionHeadline } from "@/lib/smart-attention-engine";
-import { flattenAttentionQueue, groupAttentionBySeverity } from "@/types/attention-item";
 import {
+  flattenAttentionQueue,
+  groupAttentionBySeverity,
+  type AttentionItem,
+  type AttentionQueue,
+} from "@/types/attention-item";
+import {
+  attentionImpact,
+  attentionSortLine,
+  attentionStatusLabel,
   attentionSummaryLine,
+  attentionWho,
+  isCommitmentItem,
+  isQuietRelationship,
+  sentenceCaseAction,
   countUpcomingTasks,
   dedupeQueueByCompany,
 } from "@/lib/attention-focus";
+import {
+  hydrateAttentionSetAside,
+  listDismissedAttentionIds,
+  subscribeDismissedAttention,
+} from "@/lib/attention-dismiss-store";
 import { filterActivitiesToLiveEntities } from "@/lib/activity-utils";
 import {
   filterCompaniesForUser,
   filterPipelinesForUser,
 } from "@/lib/permissions";
-import type { Activity } from "@/types/activity";
+import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
+import { useSmartAssistActionHost } from "@/components/smartassist/smartassist-action-host";
+import {
+  attentionMeetingSuggestion,
+  buildSuggestedActivities,
+} from "@/lib/activity-workspace";
+import { isDraftEmailAction } from "@/lib/smartassist-email-engine";
+import { company360Href } from "@/types/company-360";
+import type { Activity, CreateActivityInput } from "@/types/activity";
 import type { Company } from "@/types/company";
 import type { CommercialPackage } from "@/types/commercial-package";
 import type { PipelineRow } from "@/types/pipeline";
@@ -54,7 +79,34 @@ type DashboardShellProps = {
   tenders?: TenderListItem[];
   inboundMail?: InboundMailAttentionSignal[];
   mailFilingGaps?: MailFilingGapSignal[];
+  loadFailures?: string[];
 };
+
+function omitDismissed(queue: AttentionQueue, ids: Set<string>): AttentionQueue {
+  if (ids.size === 0) return queue;
+  const drop = (items: AttentionItem[]) => items.filter((item) => !ids.has(item.id));
+  return groupAttentionBySeverity([
+    ...drop(queue.urgent),
+    ...drop(queue.needs_attention),
+    ...drop(queue.waiting),
+    ...drop(queue.healthy),
+    ...drop(queue.completed),
+  ]);
+}
+
+function todayHeadline(queue: AttentionQueue, failures: string[]): string {
+  const base = topAttentionHeadline(queue);
+  const healthy =
+    base.startsWith("Nothing needs attention") ||
+    base.startsWith("Your portfolio is on track");
+  if (failures.length > 0 && (healthy || failures.includes("what needs attention"))) {
+    return `Could not load ${failures.join(", ")}. Try again before treating this day as empty.`;
+  }
+  if (failures.length > 0) {
+    return `${base} Could not load ${failures.join(", ")}.`;
+  }
+  return base;
+}
 
 export function DashboardShell(props: DashboardShellProps) {
   return (
@@ -74,10 +126,68 @@ function DashboardShellContent({
   tenders,
   inboundMail,
   mailFilingGaps,
+  loadFailures = [],
 }: DashboardShellProps) {
+  const router = useRouter();
+  const [activityPreset, setActivityPreset] = useState<Partial<CreateActivityInput> | null>(null);
+  const [callPlan, setCallPlan] = useState<{
+    personName?: string;
+    companyName?: string;
+    assignmentNote?: string;
+  } | null>(null);
   const searchParams = useSearchParams();
   const ownerFilter = searchParams.get("owner") ?? undefined;
   const { user } = useAuth();
+  const assist = useSmartAssistActionHost({
+    ownerName: user.displayName,
+    onOpenActivityWizard: (preset) => setActivityPreset(preset),
+  });
+  const doVerb = useCallback(
+    (item: AttentionItem) => {
+      if (isDraftEmailAction(item)) {
+        assist.openEmailAssistant(item);
+        return;
+      }
+      if (isCommitmentItem(item)) {
+        router.push(item.href || "/activities");
+        return;
+      }
+      const verb = item.suggestedAiAction.toLowerCase();
+      if (verb.includes("contact") && item.companyId) {
+        router.push(`${company360Href(item.companyId)}#contacts`);
+        return;
+      }
+      const [suggestion] = buildSuggestedActivities([item], {
+        companyId: item.companyId,
+        companyName: item.companyName,
+        contactId: item.objectType === "Contact" ? item.sourceObjectId : undefined,
+        contactName: item.objectType === "Contact" ? item.sourceObjectName : undefined,
+      });
+      if (suggestion) {
+        setCallPlan(
+          suggestion.assistantKind === "call"
+            ? {
+                personName: item.objectType === "Contact" ? item.sourceObjectName : undefined,
+                companyName: item.companyName,
+                assignmentNote: item.ownerLabel
+                  ? undefined
+                  : `This call will be assigned to ${user.displayName}.`,
+              }
+            : null,
+        );
+        assist.executeSuggestion(suggestion);
+        return;
+      }
+      router.push(item.issueHref || item.href || "/");
+    },
+    [assist, router, user.displayName],
+  );
+  const scheduleMeeting = useCallback(
+    (item: AttentionItem) => {
+      assist.executeSuggestion(attentionMeetingSuggestion(item));
+    },
+    [assist],
+  );
 
   const scopedCompanies = useMemo(
     () => filterCompaniesForUser(companies, user),
@@ -145,9 +255,9 @@ function DashboardShellContent({
     }
   }, [scopedActivities, scopedCompanies, scopedPipelines, correspondenceMap]);
 
-  const attentionQueue = useMemo(() => {
+  const attentionResult = useMemo(() => {
     try {
-      return buildAttentionQueue({
+      const built = buildAttentionQueue({
         companies: scopedCompanies,
         pipelines: scopedPipelines,
         activities: scopedActivities,
@@ -158,9 +268,14 @@ function DashboardShellContent({
         inboundMail,
         mailFilingGaps,
       });
+      return {
+        queue: built,
+        failed: false,
+        documentFailed: built.documentFailed,
+      };
     } catch (error) {
       console.error("[today] attention queue failed", error);
-      return groupAttentionBySeverity([]);
+      return { queue: groupAttentionBySeverity([]), failed: true, documentFailed: false };
     }
   }, [
     scopedActivities,
@@ -173,10 +288,55 @@ function DashboardShellContent({
     inboundMail,
     mailFilingGaps,
   ]);
+  const attentionQueue = attentionResult.queue;
+  const shownFailures = [
+    ...loadFailures,
+    ...(attentionResult.failed && !loadFailures.includes("what needs attention")
+      ? ["what needs attention"]
+      : []),
+    ...(attentionResult.documentFailed && !loadFailures.includes("document knowledge")
+      ? ["document knowledge"]
+      : []),
+  ];
+
+  useEffect(() => {
+    void hydrateAttentionSetAside(user.email).catch(() => undefined);
+  }, [user.email]);
 
 
   // The headline and the list below share one deduplicated set — counts cannot disagree.
-  const focusQueue = useMemo(() => dedupeQueueByCompany(attentionQueue), [attentionQueue]);
+  const dismissedKey = useSyncExternalStore(
+    subscribeDismissedAttention,
+    () => listDismissedAttentionIds().join("\n"),
+    () => "",
+  );
+  const focusQueue = useMemo(() => {
+    const ids = new Set(dismissedKey ? dismissedKey.split("\n") : []);
+    return omitDismissed(dedupeQueueByCompany(attentionQueue), ids);
+  }, [attentionQueue, dismissedKey]);
+  const leadItem = flattenAttentionQueue(focusQueue, { includeHealthy: false })[0];
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.altKey && event.key.toLowerCase() === "a" && !event.metaKey && !event.ctrlKey) {
+        const target = event.target as HTMLElement | null;
+        if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+          return;
+        }
+        const focused = document.activeElement?.closest?.("[data-row-verb]");
+        const lead =
+          focused instanceof HTMLElement
+            ? focused
+            : document.querySelector<HTMLElement>("[data-today-action]");
+        if (!lead) return;
+        event.preventDefault();
+        lead.focus();
+        lead.click();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const upcomingTasks = useMemo(() => {
     const live = filterActivitiesToLiveEntities(scopedActivities, {
@@ -208,63 +368,112 @@ function DashboardShellContent({
     <WorkspaceChrome>
         <WorkspaceHeader
           scope="Today"
-          title={ownerFilter ? `${ownerFilter} — needs attention` : "Today"}
+          title={ownerFilter ? `${ownerFilter} — needs attention` : "What needs attention"}
           context={
             ownerFilter
               ? `Work for ${ownerFilter}`
-              : "Your jobs from teammates · then what needs attention"
+              : attentionSortLine(
+                  flattenAttentionQueue(focusQueue, { includeHealthy: false }),
+                )
           }
-          actions={
-            <div className="flex items-center gap-3">
-              <Link
-                href="/prospecting"
-                className="text-xs font-medium tracking-tight text-muted-foreground transition-colors hover:text-foreground"
-              >
-                Open tenders
-              </Link>
-              <RoleSwitcher companies={scopedCompanies} />
-            </div>
-          }
+          actions={<RoleSwitcher companies={scopedCompanies} />}
         />
 
         <WorkspaceMain>
           <WorkspaceStack>
-            <IntelligenceLead
-              eyebrow={getWelcomeGreeting(user.displayName)}
-              title={topAttentionHeadline(focusQueue)}
-              summary={attentionSummaryLine(focusQueue)}
-            />
-
-            <SmartAssistCopilotHost compact />
-
-            {!ownerFilter ? (
-              <WorkspacePanel
-                title="From your team"
-                count={myWorkQueue.assigned.length + myWorkQueue.watching.length}
-                headerTrailing={
-                  <Link
-                    href="/team"
-                    className="text-[12px] font-semibold text-upcycle-orange hover:underline"
-                  >
-                    Open Team →
-                  </Link>
-                }
-              >
-                <MyWorkPanel queue={myWorkQueue} limit={5} />
-                <p className="mt-3 text-[13px] text-carbon-blue/60">
-                  Need help? Open{" "}
-                  <Link href="/team" className="font-semibold text-upcycle-orange hover:underline">
-                    Team
-                  </Link>{" "}
-                  in the left menu — or open a company and press{" "}
-                  <span className="font-semibold text-upcycle-orange">Ask a teammate</span>.
+            {shownFailures.length > 0 ? (
+              <div role="alert" className="border border-thermal-red/30 bg-thermal-red/[0.06] px-4 py-3">
+                <p className="text-sm text-carbon-blue">
+                  Could not load {shownFailures.join(", ")}. The list below may be incomplete.
                 </p>
-              </WorkspacePanel>
+                <button
+                  type="button"
+                  onClick={() => router.refresh()}
+                  className="mt-2 text-[13px] font-semibold text-upcycle-orange hover:underline"
+                >
+                  Try again
+                </button>
+              </div>
             ) : null}
 
-            <WorkspacePanel title="What needs attention">
-              <MyAttentionPanel queue={attentionQueue} ownerFilter={ownerFilter} />
+            {ownerFilter ? (
+              <p className="text-[13px] text-carbon-blue/70">
+                Showing work for {ownerFilter}.{" "}
+                <Link href="/" className="font-semibold text-carbon-blue hover:text-upcycle-orange">
+                  Clear filter
+                </Link>
+              </p>
+            ) : null}
+
+            <IntelligenceLead
+              eyebrow="Today"
+              title={todayHeadline(focusQueue, shownFailures)}
+              summary={
+                [
+                  leadItem && isQuietRelationship(leadItem.ruleId)
+                    ? attentionImpact(leadItem)
+                    : undefined,
+                  attentionSummaryLine(focusQueue),
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+              vitals={
+                leadItem
+                  ? [
+                      {
+                        label: attentionWho(leadItem).label,
+                        value: attentionStatusLabel(leadItem),
+                      },
+                    ]
+                  : undefined
+              }
+              action={
+                leadItem ? (
+                  <button
+                    type="button"
+                    data-today-action
+                    onClick={() => doVerb(leadItem)}
+                    className="inline-flex h-9 items-center rounded-md bg-upcycle-orange px-3 text-sm font-medium text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange active:scale-[0.98]"
+                  >
+                    {sentenceCaseAction(leadItem.suggestedAiAction)}
+                    <span className="ml-2 text-[11px] font-semibold opacity-80">Alt+A</span>
+                  </button>
+                ) : undefined
+              }
+            />
+
+            <WorkspacePanel title="The queue">
+              <MyAttentionPanel
+                queue={focusQueue}
+                ownerFilter={ownerFilter}
+                loadFailed={shownFailures.length > 0}
+                onDoVerb={doVerb}
+                onScheduleMeeting={scheduleMeeting}
+                userEmail={user.email}
+                userDisplayName={user.displayName}
+              />
             </WorkspacePanel>
+
+            <SmartAssistCopilotHost
+              compact
+              suppressNames={[
+                ...new Set(
+                  flattenAttentionQueue(focusQueue, { includeHealthy: false }).flatMap((item) =>
+                    [item.companyName, item.companyId].filter((value): value is string => Boolean(value)),
+                  ),
+                ),
+              ]}
+            />
+
+            {!ownerFilter ? (
+              <CollapsibleSection
+                title={`From your team · ${myWorkQueue.assigned.length + myWorkQueue.watching.length}`}
+                tier="nice-to-have"
+              >
+                <MyWorkPanel queue={myWorkQueue} limit={5} />
+              </CollapsibleSection>
+            ) : null}
 
             {upcomingTasks > 0 ? (
               <p className="px-1 text-xs text-muted-foreground">
@@ -303,6 +512,27 @@ function DashboardShellContent({
                 <PortfolioRecommendationsPanel recommendations={data.nextBestActions} />
               </CollapsibleSection>
             ) : null}
+            <ActivityCreateWizard
+              open={activityPreset !== null}
+              intent={callPlan ? "call-plan" : undefined}
+              personName={callPlan?.personName}
+              companyLabel={callPlan?.companyName}
+              assignmentNote={callPlan?.assignmentNote}
+              onClose={() => {
+                setActivityPreset(null);
+                setCallPlan(null);
+              }}
+              onCreated={() => {
+                setActivityPreset(null);
+                setCallPlan(null);
+                router.refresh();
+              }}
+              companies={scopedCompanies}
+              pipelines={scopedPipelines}
+              preset={activityPreset ?? undefined}
+              defaultOwner={user}
+            />
+            {assist.EmailAssistantModal}
           </WorkspaceStack>
         </WorkspaceMain>
     </WorkspaceChrome>

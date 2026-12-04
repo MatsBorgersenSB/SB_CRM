@@ -54,15 +54,30 @@ export function ActivityKnowledgeEditor({
 
   const initialCompany = companies.find((c) => c.Title === activity.Company?.Title);
   const [companyId, setCompanyId] = useState(initialCompany?.CompanyID ?? "");
+  const [explicitCompanyIds, setExplicitCompanyIds] = useState<string[]>(() => {
+    const initial = new Set<string>(activity.ExplicitCompanyIds ?? []);
+    if (initialCompany?.CompanyID) initial.add(initialCompany.CompanyID);
+    return [...initial];
+  });
   const [dealId, setDealId] = useState(activity.Deal?.Title ?? "");
   const [projectId, setProjectId] = useState(activity.ProjectId?.trim() ?? "");
   const [contactId, setContactId] = useState(() => {
+    if (activity.LinkedContactIds && activity.LinkedContactIds.length > 0) {
+      return activity.LinkedContactIds[0]!;
+    }
     const contactTitle = activity.Contact?.Title?.trim();
     if (!contactTitle) return "";
     const match = companies
       .flatMap((c) => c.contacts)
       .find((ct) => (ct.Title?.trim() || getContactDisplayName(ct)) === contactTitle);
     return match?.ContactID ?? "";
+  });
+  const [linkedContactIds, setLinkedContactIds] = useState<string[]>(() => {
+    const ids = new Set<string>(activity.LinkedContactIds ?? []);
+    for (const s of activity.Stakeholders ?? []) {
+      if (s.contactId) ids.add(s.contactId);
+    }
+    return [...ids];
   });
   const [projects, setProjects] = useState<ActivityProjectOption[]>([]);
 
@@ -95,6 +110,8 @@ export function ActivityKnowledgeEditor({
         ? selectedProject?.name?.trim() ||
           (projectId === activity.ProjectId?.trim() ? activity.ProjectName?.trim() || projectId : projectId)
         : null;
+      const combinedContactIds = [...new Set([contactId, ...linkedContactIds].filter(Boolean))];
+      const combinedCompanyIds = [...new Set([companyId, ...explicitCompanyIds].filter(Boolean))];
       await syncActivityUpdate(activity.ActivityID, {
         Summary: summary.trim(),
         ActivityDescription: notes.trim(),
@@ -108,6 +125,8 @@ export function ActivityKnowledgeEditor({
         Company: companyId ? ({ CompanyID: companyId } as unknown as Activity["Company"]) : null,
         Deal: dealId ? ({ DealID: dealId } as unknown as Activity["Deal"]) : null,
         Contact: contactId ? ({ ContactID: contactId } as unknown as Activity["Contact"]) : null,
+        LinkedContactIds: combinedContactIds,
+        ExplicitCompanyIds: combinedCompanyIds,
         ProjectId: projectId || null,
         ProjectName: resolvedProjectName,
       });
@@ -235,11 +254,17 @@ export function ActivityKnowledgeEditor({
           </label>
           <label className="block">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/60">
-              Person
+              Primary Contact
             </span>
             <select
               value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setContactId(next);
+                if (next && !linkedContactIds.includes(next)) {
+                  setLinkedContactIds((prev) => [...prev, next]);
+                }
+              }}
               className="mt-1 w-full border border-carbon-blue/12 px-3 py-2 text-sm text-carbon-blue outline-none focus:border-upcycle-orange/40"
             >
               <option value="">None</option>
@@ -250,6 +275,124 @@ export function ActivityKnowledgeEditor({
               ))}
             </select>
           </label>
+        </div>
+
+        {/* Multi-contact & multi-company Meeting Knowledge & Links */}
+        <div className="grid gap-3 border border-carbon-blue/10 bg-carbon-blue/[0.015] p-3 sm:grid-cols-2">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/60">
+              Linked Contacts ({linkedContactIds.length})
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {linkedContactIds.map((cid) => {
+                const ct = companies.flatMap((c) => c.contacts).find((x) => x.ContactID === cid);
+                return (
+                  <span
+                    key={cid}
+                    className="inline-flex items-center gap-1 border border-carbon-blue/15 bg-white px-2 py-0.5 text-xs text-carbon-blue"
+                  >
+                    {ct ? ct.Title?.trim() || getContactDisplayName(ct) : cid}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkedContactIds((prev) => prev.filter((id) => id !== cid));
+                        if (contactId === cid) setContactId("");
+                      }}
+                      className="text-carbon-blue/45 hover:text-red-600"
+                      aria-label="Remove linked contact"
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+            <select
+              value=""
+              onChange={(e) => {
+                const next = e.target.value;
+                if (next && !linkedContactIds.includes(next)) {
+                  setLinkedContactIds((prev) => [...prev, next]);
+                  if (!contactId) setContactId(next);
+                }
+              }}
+              className="mt-2 w-full border border-carbon-blue/12 bg-white px-2.5 py-1.5 text-xs text-carbon-blue"
+            >
+              <option value="">+ Add contact…</option>
+              {companies
+                .flatMap((c) => c.contacts.map((ct) => ({ ct, companyTitle: c.Title })))
+                .filter(({ ct }) => !linkedContactIds.includes(ct.ContactID))
+                .map(({ ct, companyTitle }) => (
+                  <option key={ct.ContactID} value={ct.ContactID}>
+                    {ct.Title?.trim() || getContactDisplayName(ct)} ({companyTitle})
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/60">
+              Companies (Explicit + Derived)
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {explicitCompanyIds.map((compId) => {
+                const comp = companies.find((c) => c.CompanyID === compId);
+                return (
+                  <span
+                    key={compId}
+                    className="inline-flex items-center gap-1 border border-carbon-blue/15 bg-white px-2 py-0.5 text-xs text-carbon-blue"
+                  >
+                    {comp?.Title ?? compId}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExplicitCompanyIds((prev) => prev.filter((id) => id !== compId));
+                        if (companyId === compId) setCompanyId("");
+                      }}
+                      className="text-carbon-blue/45 hover:text-red-600"
+                      aria-label="Remove tagged company"
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+              {(activity.DerivedCompanyIds ?? [])
+                .filter((cid) => !explicitCompanyIds.includes(cid))
+                .map((cid) => {
+                  const comp = companies.find((c) => c.CompanyID === cid);
+                  return (
+                    <span
+                      key={`derived-${cid}`}
+                      className="inline-flex items-center gap-1 border border-dashed border-carbon-blue/20 bg-carbon-blue/[0.03] px-2 py-0.5 text-xs text-carbon-blue/70"
+                      title="Derived from linked contact or opportunity"
+                    >
+                      {comp?.Title ?? cid} · via contact
+                    </span>
+                  );
+                })}
+            </div>
+            <select
+              value=""
+              onChange={(e) => {
+                const next = e.target.value;
+                if (next && !explicitCompanyIds.includes(next)) {
+                  setExplicitCompanyIds((prev) => [...prev, next]);
+                  if (!companyId) setCompanyId(next);
+                }
+              }}
+              className="mt-2 w-full border border-carbon-blue/12 bg-white px-2.5 py-1.5 text-xs text-carbon-blue"
+            >
+              <option value="">+ Tag additional company…</option>
+              {companies
+                .filter((c) => !explicitCompanyIds.includes(c.CompanyID))
+                .map((c) => (
+                  <option key={c.CompanyID} value={c.CompanyID}>
+                    {c.Title}
+                  </option>
+                ))}
+            </select>
+          </div>
         </div>
         <Field label="Summary" value={summary} onChange={setSummary} />
         <Field label="What happened" value={notes} onChange={setNotes} multiline />

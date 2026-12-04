@@ -214,36 +214,193 @@ export async function refreshM365AccessToken(refreshToken: string): Promise<M365
   return tokenRequest(body);
 }
 
-export async function graphRequest<T>(
+export class GraphApiError extends Error {
+  readonly status: number;
+  readonly graphCode: string | null;
+  readonly graphRequestId: string | null;
+  readonly clientRequestId: string;
+  readonly retryAfterMs: number | null;
+  readonly endpointTemplate: string;
+
+  constructor(input: {
+    message: string;
+    status: number;
+    graphCode?: string | null;
+    graphRequestId?: string | null;
+    clientRequestId: string;
+    retryAfterMs?: number | null;
+    endpointTemplate: string;
+  }) {
+    super(input.message);
+    this.name = "GraphApiError";
+    this.status = input.status;
+    this.graphCode = input.graphCode ?? null;
+    this.graphRequestId = input.graphRequestId ?? null;
+    this.clientRequestId = input.clientRequestId;
+    this.retryAfterMs = input.retryAfterMs ?? null;
+    this.endpointTemplate = input.endpointTemplate;
+  }
+
+  get isConsentRequired(): boolean {
+    if (this.status === 403) return true;
+    const code = (this.graphCode ?? "").toLowerCase();
+    return code.includes("accessdenied") || code.includes("authorization");
+  }
+
+  get isNotFound(): boolean {
+    return this.status === 404 || (this.graphCode ?? "").toLowerCase().includes("itemnotfound");
+  }
+
+  get isConflict(): boolean {
+    return this.status === 412 || this.status === 409;
+  }
+
+  get isThrottled(): boolean {
+    return this.status === 429 || this.status === 503 || this.status === 504;
+  }
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, 15_000);
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    return Math.max(0, Math.min(parsedDate - Date.now(), 15_000));
+  }
+  return null;
+}
+
+function sanitizeEndpointTemplate(path: string): string {
+  const withoutBase = path.replace(/^https?:\/\/[^/]+\/v1\.0/i, "");
+  return withoutBase.split("?")[0] || "/";
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export type GraphRequestOptions = RequestInit & {
+  timeoutMs?: number;
+  clientRequestId?: string;
+  retryOnThrottle?: boolean;
+  maxRetries?: number;
+};
+
+export type GraphRequestWithMetaResult<T> =
+  | { notModified: true; status: 304; etag: string | null; graphRequestId: string | null; clientRequestId: string }
+  | { notModified: false; status: number; data: T; etag: string | null; graphRequestId: string | null; clientRequestId: string };
+
+export async function graphRequestWithMeta<T>(
   accessToken: string,
   path: string,
-  init?: RequestInit,
-): Promise<T> {
+  options?: GraphRequestOptions,
+): Promise<GraphRequestWithMetaResult<T>> {
   const url = path.startsWith("http")
     ? path
     : `${GRAPH_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (response.status === 204) {
+  const method = (options?.method ?? "GET").toUpperCase();
+  const clientRequestId = options?.clientRequestId ?? crypto.randomUUID();
+  const timeoutMs = options?.timeoutMs ?? (method === "GET" ? 10_000 : 15_000);
+  const canRetry = options?.retryOnThrottle ?? method === "GET";
+  const maxRetries = canRetry ? Math.min(Math.max(options?.maxRetries ?? 2, 0), 3) : 0;
+  const endpointTemplate = sanitizeEndpointTemplate(path);
+
+  let attempt = 0;
+  while (true) {
+    const signal = options?.signal ?? AbortSignal.timeout(timeoutMs);
+    const response = await fetch(url, {
+      ...options,
+      signal,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        "client-request-id": clientRequestId,
+        "return-client-request-id": "true",
+        ...(options?.headers ?? {}),
+      },
+    });
+
+    const graphRequestId = response.headers.get("request-id") ?? response.headers.get("x-ms-ags-diagnostic");
+    const etag = response.headers.get("etag");
+
+    if (response.status === 304) {
+      return {
+        notModified: true,
+        status: 304,
+        etag,
+        graphRequestId,
+        clientRequestId,
+      };
+    }
+
+    if (response.status === 204) {
+      return {
+        notModified: false,
+        status: 204,
+        data: undefined as T,
+        etag,
+        graphRequestId,
+        clientRequestId,
+      };
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as T & {
+      error?: { message?: string; code?: string };
+      "@odata.etag"?: string;
+    };
+
+    if (!response.ok) {
+      const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+      const isThrottleStatus = response.status === 429 || response.status === 503 || response.status === 504;
+      if (isThrottleStatus && attempt < maxRetries) {
+        const baseDelay = retryAfterMs ?? Math.min(500 * 2 ** attempt, 4_000);
+        const jitter = Math.floor(Math.random() * 250);
+        attempt += 1;
+        await sleepMs(baseDelay + jitter);
+        continue;
+      }
+
+      const message =
+        payload?.error?.message ||
+        payload?.error?.code ||
+        `Graph request failed (${response.status})`;
+      throw new GraphApiError({
+        message,
+        status: response.status,
+        graphCode: payload?.error?.code ?? null,
+        graphRequestId,
+        clientRequestId,
+        retryAfterMs,
+        endpointTemplate,
+      });
+    }
+
+    const resolvedEtag = etag ?? (typeof payload?.["@odata.etag"] === "string" ? payload["@odata.etag"] : null);
+    return {
+      notModified: false,
+      status: response.status,
+      data: payload,
+      etag: resolvedEtag,
+      graphRequestId,
+      clientRequestId,
+    };
+  }
+}
+
+export async function graphRequest<T>(
+  accessToken: string,
+  path: string,
+  init?: GraphRequestOptions,
+): Promise<T> {
+  const result = await graphRequestWithMeta<T>(accessToken, path, init);
+  if (result.notModified) {
     return undefined as T;
   }
-  const payload = (await response.json().catch(() => ({}))) as T & {
-    error?: { message?: string; code?: string };
-  };
-  if (!response.ok) {
-    const message =
-      payload?.error?.message ||
-      payload?.error?.code ||
-      `Graph request failed (${response.status})`;
-    throw new Error(message);
-  }
-  return payload;
+  return result.data;
 }
 
 export async function fetchGraphMe(accessToken: string): Promise<{
@@ -510,6 +667,9 @@ export async function upsertM365ExternalIntegration(input: {
     accessToken: encryptedAccess,
     refreshToken: encryptedRefresh,
     tokenExpiresAt: input.tokens.expiresAt,
+    ...(input.tokens.scope !== undefined
+      ? { grantedScopes: input.tokens.scope }
+      : {}),
     status: "active",
   };
 
@@ -523,6 +683,173 @@ export async function upsertM365ExternalIntegration(input: {
 
   const created = await prisma.externalIntegration.create({ data });
   return { id: created.id, status: created.status };
+}
+
+/** Check whether a space-delimited Entra scope string includes a required delegated scope. */
+export function hasM365Scope(grantedScopes: string | null | undefined, requiredScope: string): boolean {
+  if (!grantedScopes) return false;
+  const target = requiredScope.trim().toLowerCase();
+  if (!target) return false;
+  return grantedScopes
+    .split(/\s+/)
+    .some((token) => {
+      const normalized = token.trim().toLowerCase();
+      return (
+        normalized === target ||
+        normalized.endsWith(`/${target}`)
+      );
+    });
+}
+
+/** Best-effort extract `scp` claim from an Entra JWT access token when `grantedScopes` has not been persisted yet. */
+export function extractScopesFromJwt(accessToken: string): string | null {
+  try {
+    const parts = accessToken.split(".");
+    if (parts.length < 2) return null;
+    const payload = JSON.parse(
+      Buffer.from(parts[1]!, "base64url").toString("utf8"),
+    ) as { scp?: unknown };
+    return typeof payload.scp === "string" && payload.scp.trim() ? payload.scp.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export type StrictM365TokenResult =
+  | {
+      ok: true;
+      accessToken: string;
+      integrationId: string;
+      userObjectId: string;
+      grantedScopes: string | null;
+    }
+  | {
+      ok: false;
+      code: "MISSING_SESSION_OID" | "NOT_CONNECTED" | "DECRYPT_FAILED" | "REFRESH_FAILED";
+    };
+
+/**
+ * Strict per-user M365 access token resolver for calendar operations.
+ * Never falls back to another colleague's ExternalIntegration row.
+ */
+export async function getStrictM365AccessToken(
+  userObjectId: string | undefined | null,
+): Promise<StrictM365TokenResult> {
+  const oid = userObjectId?.trim();
+  if (!oid) {
+    console.warn(JSON.stringify({ event: "m365_token_outcome", outcome: "missing_session_oid" }));
+    return { ok: false, code: "MISSING_SESSION_OID" };
+  }
+
+  const prisma = getPrisma();
+  const integrations = await prisma.externalIntegration.findMany({
+    where: {
+      provider: "m365_graph",
+      status: "active",
+      userObjectId: oid,
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 3,
+  });
+
+  if (integrations.length === 0) {
+    console.info(JSON.stringify({ event: "m365_token_outcome", outcome: "not_connected", userAzureOid: oid }));
+    return { ok: false, code: "NOT_CONNECTED" };
+  }
+
+  let sawDecryptFailure = false;
+  let sawRefreshFailure = false;
+
+  for (const integration of integrations) {
+    if (!integration.accessToken) continue;
+
+    let accessToken: string;
+    try {
+      accessToken = decryptToken(integration.accessToken);
+    } catch {
+      sawDecryptFailure = true;
+      console.warn(
+        JSON.stringify({
+          event: "m365_token_outcome",
+          outcome: "decrypt_failed",
+          userAzureOid: oid,
+          integrationId: integration.id,
+        }),
+      );
+      continue;
+    }
+
+    const expiresSoon =
+      integration.tokenExpiresAt != null &&
+      integration.tokenExpiresAt.getTime() < Date.now() + 60_000;
+
+    if (!expiresSoon) {
+      const scopes = integration.grantedScopes ?? extractScopesFromJwt(accessToken);
+      if (scopes && !integration.grantedScopes) {
+        void prisma.externalIntegration
+          .update({ where: { id: integration.id }, data: { grantedScopes: scopes } })
+          .catch(() => undefined);
+      }
+      return {
+        ok: true,
+        accessToken,
+        integrationId: integration.id,
+        userObjectId: oid,
+        grantedScopes: scopes,
+      };
+    }
+
+    if (!integration.refreshToken) {
+      await prisma.externalIntegration.update({
+        where: { id: integration.id },
+        data: { status: "error" },
+      });
+      sawRefreshFailure = true;
+      continue;
+    }
+
+    try {
+      const refreshToken = decryptToken(integration.refreshToken);
+      const refreshed = await refreshM365AccessToken(refreshToken);
+      const resolvedScopes =
+        refreshed.scope ?? extractScopesFromJwt(refreshed.accessToken) ?? integration.grantedScopes;
+      await prisma.externalIntegration.update({
+        where: { id: integration.id },
+        data: {
+          accessToken: encryptToken(refreshed.accessToken),
+          refreshToken: refreshed.refreshToken
+            ? encryptToken(refreshed.refreshToken)
+            : integration.refreshToken,
+          tokenExpiresAt: refreshed.expiresAt,
+          grantedScopes: resolvedScopes,
+          status: "active",
+        },
+      });
+      return {
+        ok: true,
+        accessToken: refreshed.accessToken,
+        integrationId: integration.id,
+        userObjectId: oid,
+        grantedScopes: resolvedScopes,
+      };
+    } catch {
+      sawRefreshFailure = true;
+      console.warn(
+        JSON.stringify({
+          event: "m365_token_outcome",
+          outcome: "refresh_failed",
+          userAzureOid: oid,
+          integrationId: integration.id,
+        }),
+      );
+      continue;
+    }
+  }
+
+  return {
+    ok: false,
+    code: sawRefreshFailure ? "REFRESH_FAILED" : sawDecryptFailure ? "DECRYPT_FAILED" : "NOT_CONNECTED",
+  };
 }
 
 /**
@@ -573,6 +900,8 @@ export async function getActiveM365AccessToken(
     try {
       const refreshToken = decryptToken(integration.refreshToken);
       const refreshed = await refreshM365AccessToken(refreshToken);
+      const resolvedScopes =
+        refreshed.scope ?? extractScopesFromJwt(refreshed.accessToken) ?? integration.grantedScopes;
       await prisma.externalIntegration.update({
         where: { id: integration.id },
         data: {
@@ -581,6 +910,7 @@ export async function getActiveM365AccessToken(
             ? encryptToken(refreshed.refreshToken)
             : integration.refreshToken,
           tokenExpiresAt: refreshed.expiresAt,
+          grantedScopes: resolvedScopes,
           status: "active",
         },
       });

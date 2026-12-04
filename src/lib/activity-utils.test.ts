@@ -3,9 +3,12 @@ import { describe, it } from "node:test";
 import {
   activityMatchesContact,
   getActivityDateGroup,
+  matchesCompany,
   partitionEntityActivities,
 } from "./activity-utils";
+import { resolveActivityAttendeeEmails } from "./activity-attendees";
 import type { Activity } from "@/types/activity";
+import type { Company } from "@/types/company";
 
 function makeActivity(overrides: Partial<Activity> = {}): Activity {
   return {
@@ -129,5 +132,66 @@ describe("partitionEntityActivities", () => {
     assert.deepEqual(result.completed.map((a) => a.ActivityID), ["ACT-3"]);
     assert.equal(result.overdueCount, 1);
     assert.equal(result.nextUpcoming?.ActivityID, "ACT-1");
+  });
+});
+
+describe("multi-company visibility & cross-company attendee resolution", () => {
+  const companyA = {
+    id: 1,
+    CompanyID: "CO-ALPHA001",
+    Title: "Alpha Bio",
+    contacts: [
+      {
+        id: 101,
+        ContactID: "CT-ALPHA001",
+        Title: "Anna Alpha",
+        FirstName: "Anna",
+        LastName: "Alpha",
+        Email: "anna@alpha.no",
+      },
+    ],
+    pipelineIds: ["OPP-1"],
+  } as unknown as Company;
+
+  const companyB = {
+    id: 2,
+    CompanyID: "CO-BETA0002",
+    Title: "Beta Energy",
+    contacts: [
+      {
+        id: 202,
+        ContactID: "CT-BETA0002",
+        Title: "Bjorn Beta",
+        FirstName: "Bjorn",
+        LastName: "Beta",
+        Email: "bjorn@beta.no",
+      },
+    ],
+    pipelineIds: [],
+  } as unknown as Company;
+
+  it("matches activities across ExplicitCompanyIds, DerivedCompanyIds, and LinkedContactIds", () => {
+    const multiMeeting = makeActivity({
+      Company: { Id: 1, Title: "Alpha Bio" },
+      LinkedContactIds: ["CT-ALPHA001", "CT-BETA0002"],
+      ExplicitCompanyIds: ["CO-ALPHA001"],
+      DerivedCompanyIds: ["CO-ALPHA001", "CO-BETA0002"],
+    });
+
+    assert.equal(matchesCompany(multiMeeting, "CO-ALPHA001", [companyA, companyB]), true);
+    assert.equal(matchesCompany(multiMeeting, "CO-BETA0002", [companyA, companyB]), true);
+    assert.equal(
+      activityMatchesContact(multiMeeting, "CT-BETA0002", companyB.contacts[0]),
+      true,
+    );
+  });
+
+  it("resolves attendee emails across ALL companies, not just activity.Company", () => {
+    const multiMeeting = makeActivity({
+      Company: { Id: 1, Title: "Alpha Bio" },
+      LinkedContactIds: ["CT-ALPHA001", "CT-BETA0002"],
+    });
+    const emails = resolveActivityAttendeeEmails(multiMeeting, [companyA, companyB]);
+    assert.deepEqual(emails.sort(), ["anna@alpha.no", "bjorn@beta.no"]);
   });
 });

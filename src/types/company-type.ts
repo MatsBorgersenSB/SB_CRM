@@ -32,6 +32,14 @@ export type CompanyType =
   | "Authority"
   | "Internal Company";
 
+/** The four roles a colleague can choose when classifying a relationship from Today. */
+export const RELATIONSHIP_CLASSIFY_ROLES: CompanyType[] = [
+  "Customer",
+  "Supplier / Vendor",
+  "Consultant",
+  "Partner",
+];
+
 /** Options shown in create/edit multi-select (intentional roles — not Unclassified). */
 export const COMPANY_TYPE_SELECT_OPTIONS: CompanyType[] = [
   "Prospect",

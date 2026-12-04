@@ -6,6 +6,7 @@ import type { AttentionAction, AttentionItem } from "@/types/attention-item";
 import { MailComposeModal } from "@/components/emails/mail-compose-modal";
 import { ActionMenu, ActionMenuItem } from "@/components/relationship/action-menu";
 import { telHref } from "@/lib/compose-actions";
+import { attentionWho, sentenceCaseAction } from "@/lib/attention-focus";
 import { IconLabel, SmartCRMIcon } from "@/components/ui/smartcrm-icon";
 import type { SmartCRMIconName } from "@/lib/smartcrm-visual-language";
 
@@ -24,14 +25,20 @@ export function AttentionActionButtons({
   actions,
   attentionItem,
   onDraftEmail,
+  onDoVerb,
   onNoAction,
+  onScheduleMeeting,
+  menuLabel,
   compact = false,
 }: {
   actions: AttentionAction[];
   attentionItem?: AttentionItem;
   onDraftEmail?: (item: AttentionItem) => void;
+  onDoVerb?: (item: AttentionItem) => void;
   /** User explicitly chooses not to act on this attention item. */
   onNoAction?: (item: AttentionItem) => void;
+  onScheduleMeeting?: (item: AttentionItem) => void;
+  menuLabel?: string;
   compact?: boolean;
 }) {
   if (actions.length === 0 && !onNoAction) return null;
@@ -45,6 +52,8 @@ export function AttentionActionButtons({
         action={action}
         attentionItem={attentionItem}
         onDraftEmail={onDraftEmail}
+        onDoVerb={onDoVerb}
+        onScheduleMeeting={onScheduleMeeting}
         compact={compact}
       />
     );
@@ -53,19 +62,29 @@ export function AttentionActionButtons({
   return (
     <ActionMenu
       label={
-        <IconLabel icon="search" iconSize="xs">
-          {compact ? "Actions" : "Take action"}
-        </IconLabel>
+        menuLabel ? (
+          menuLabel
+        ) : (
+          <IconLabel icon="search" iconSize="xs">
+            {compact ? "Actions" : "Take action"}
+          </IconLabel>
+        )
       }
       align="right"
-      className="text-[12px] font-semibold text-upcycle-orange"
+      className={
+        menuLabel
+          ? "text-[13px] font-semibold text-carbon-blue"
+          : "text-[12px] font-semibold text-upcycle-orange"
+      }
     >
       {actions.map((action) => (
-        <AttentionActionEntries
+          <AttentionActionEntries
           key={`${action.kind}-${action.label}`}
           action={action}
           attentionItem={attentionItem}
           onDraftEmail={onDraftEmail}
+          onDoVerb={onDoVerb}
+          onScheduleMeeting={onScheduleMeeting}
         />
       ))}
       {attentionItem && onNoAction ? (
@@ -74,7 +93,7 @@ export function AttentionActionButtons({
           <ActionMenuItem onClick={() => onNoAction(attentionItem)}>
             <span className="inline-flex items-center gap-1.5 text-carbon-blue/55">
               <SmartCRMIcon name="healthy" size="xs" />
-              No Action
+              Set aside
             </span>
           </ActionMenuItem>
         </>
@@ -85,10 +104,11 @@ export function AttentionActionButtons({
 
 function ActionLabel({ action }: { action: AttentionAction }) {
   const icon = ACTION_ICONS[action.kind];
-  if (!icon) return <>{action.label}</>;
+  const label = sentenceCaseAction(action.label);
+  if (!icon) return <>{label}</>;
   return (
     <IconLabel icon={icon} iconSize="xs">
-      {action.label}
+      {label}
     </IconLabel>
   );
 }
@@ -117,10 +137,14 @@ function AttentionActionEntries({
   action,
   attentionItem,
   onDraftEmail,
+  onDoVerb,
+  onScheduleMeeting,
 }: {
   action: AttentionAction;
   attentionItem?: AttentionItem;
   onDraftEmail?: (item: AttentionItem) => void;
+  onDoVerb?: (item: AttentionItem) => void;
+  onScheduleMeeting?: (item: AttentionItem) => void;
 }) {
   const [composeOpen, setComposeOpen] = useState(false);
 
@@ -137,7 +161,10 @@ function AttentionActionEntries({
       <>
         <ActionMenuItem onClick={() => setComposeOpen(true)}>
           <IconLabel icon="email" iconSize="xs">
-            New mail (logged in SmartCRM)
+            Draft email
+            {attentionItem
+              ? ` to ${attentionWho(attentionItem).person ?? attentionWho(attentionItem).label}`
+              : ""}
           </IconLabel>
         </ActionMenuItem>
         <MailComposeModal
@@ -154,6 +181,8 @@ function AttentionActionEntries({
       action={action}
       attentionItem={attentionItem}
       onDraftEmail={onDraftEmail}
+      onDoVerb={onDoVerb}
+      onScheduleMeeting={onScheduleMeeting}
       asMenuItem
     />
   );
@@ -163,12 +192,16 @@ function AttentionActionButton({
   action,
   attentionItem,
   onDraftEmail,
+  onDoVerb,
+  onScheduleMeeting,
   compact = false,
   asMenuItem = false,
 }: {
   action: AttentionAction;
   attentionItem?: AttentionItem;
   onDraftEmail?: (item: AttentionItem) => void;
+  onDoVerb?: (item: AttentionItem) => void;
+  onScheduleMeeting?: (item: AttentionItem) => void;
   compact?: boolean;
   asMenuItem?: boolean;
 }) {
@@ -180,6 +213,27 @@ function AttentionActionButton({
       }`;
 
   const label = <ActionLabel action={action} />;
+
+  if (action.kind === "create_activity" && attentionItem && onDoVerb) {
+    return (
+      <button
+        type="button"
+        role={asMenuItem ? "menuitem" : undefined}
+        onClick={() => onDoVerb(attentionItem)}
+        className={className}
+      >
+        {label}
+      </button>
+    );
+  }
+
+  if (action.kind === "schedule_meeting" && attentionItem && onScheduleMeeting) {
+    return (
+      <button type="button" onClick={() => onScheduleMeeting(attentionItem)} className={className}>
+        {label}
+      </button>
+    );
+  }
 
   if (action.kind === "draft_email" && attentionItem && onDraftEmail) {
     return (

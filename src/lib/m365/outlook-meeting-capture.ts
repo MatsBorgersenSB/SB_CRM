@@ -1,26 +1,20 @@
 import "server-only";
 
-import { auth } from "@/lib/auth";
+import { getPrisma } from "@/lib/prisma";
+import { activityRowSelect, rowToActivity } from "@/lib/activity-store";
 import {
-  createActivityRecord,
-  listActivities,
-  updateActivityRecord,
-} from "@/lib/activity-store";
-import { inferM365Targets } from "@/lib/activity-workspace";
+  findLinkedActivityByOutlookIds,
+  linkOutlookEvent,
+} from "@/lib/calendar-linking-service";
 import {
+  computeRecurrenceInstanceKey,
   getMailboxEventById,
-  graphEventEndMs,
-  graphEventStartMs,
   type GraphCalendarEvent,
 } from "@/lib/m365/calendar-events";
-import { buildActivityPatchFromCalendarEvent } from "@/lib/m365/match-activity-calendar-event";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
+import { getVerifiedSessionUser } from "@/lib/m365/session-graph-user";
 import { toGraphRestMessageId } from "@/lib/m365/outlook-selection";
-import { getActiveM365AccessToken, graphRequest } from "@/lib/m365-client";
-import { readLiveCompanies } from "@/lib/prisma-data";
-import { STANDARD_BIO_USERS } from "@/types/bio-user";
+import { getStrictM365AccessToken, graphRequest } from "@/lib/m365-client";
 import type { Activity } from "@/types/activity";
-import type { SharePointPerson } from "@/types/company";
 
 export type OutlookMeetingSeed = {
   externalMessageId: string;
@@ -45,23 +39,22 @@ function stripResponsePrefix(subject: string): string {
     .trim();
 }
 
-async function getGraphToken() {
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  return getActiveM365AccessToken(oid);
-}
-
 /**
  * Is this open Outlook mail a meeting invite / response, and which calendar event is it about?
- * Graph is the source of truth — never guess from the subject alone when Graph can answer.
+ * Graph is the source of truth — strictly bound to the verified session user's token.
  */
 export async function resolveMeetingEventForMessage(
   seed: OutlookMeetingSeed,
+  request?: Request,
 ): Promise<{ isMeeting: boolean; event: GraphCalendarEvent | null }> {
   const messageId = toGraphRestMessageId(seed.externalMessageId);
   if (!messageId) return { isMeeting: false, event: null };
 
-  const token = await getGraphToken();
-  if (!token?.accessToken) return { isMeeting: false, event: null };
+  const user = await getVerifiedSessionUser(request);
+  if (!user) return { isMeeting: false, event: null };
+
+  const token = await getStrictM365AccessToken(user.azureOid);
+  if (!token.ok) return { isMeeting: false, event: null };
 
   let eventId: string | null = null;
   let isMeeting = false;
@@ -85,11 +78,11 @@ export async function resolveMeetingEventForMessage(
   if (!isMeeting && !eventId) return { isMeeting: false, event: null };
 
   if (eventId) {
-    const event = await getMailboxEventById(eventId);
+    const event = await getMailboxEventById(eventId, user.azureOid).catch(() => null);
     if (event) return { isMeeting: true, event };
   }
 
-  // Fallback: find the calendar item by subject around now.
+  // Fallback: find the calendar item by exact subject in the user's mailbox around now.
   const wanted = stripResponsePrefix(seed.subject ?? "").toLowerCase();
   if (!wanted) return { isMeeting: true, event: null };
   try {
@@ -105,7 +98,7 @@ export async function resolveMeetingEventForMessage(
       (row) => (row.subject ?? "").trim().toLowerCase() === wanted,
     );
     if (match?.id) {
-      const event = await getMailboxEventById(match.id);
+      const event = await getMailboxEventById(match.id, user.azureOid).catch(() => null);
       if (event) return { isMeeting: true, event };
     }
   } catch (error) {
@@ -117,21 +110,37 @@ export async function resolveMeetingEventForMessage(
   return { isMeeting: true, event: null };
 }
 
+/**
+ * Indexed lookup for an already-linked Activity (zero full-table scans).
+ */
 export async function findSavedMeetingActivity(input: {
+  userAzureOid?: string | null;
   eventId?: string | null;
+  iCalUId?: string | null;
+  recurrenceInstanceKey?: string | null;
   externalMessageId?: string | null;
 }): Promise<Activity | null> {
-  const eventId = input.eventId?.trim();
+  const byOutlook = await findLinkedActivityByOutlookIds({
+    userAzureOid: input.userAzureOid,
+    eventId: input.eventId,
+    iCalUId: input.iCalUId,
+    recurrenceInstanceKey: input.recurrenceInstanceKey,
+  });
+  if (byOutlook) return byOutlook;
+
   const messageId = input.externalMessageId?.trim();
-  if (!eventId && !messageId) return null;
-  const rows = await listActivities();
-  return (
-    rows.find(
-      (row) =>
-        (eventId && row.TeamsEventId === eventId) ||
-        (messageId && row.OutlookMessageId === messageId),
-    ) ?? null
-  );
+  if (!messageId) return null;
+
+  const row = await getPrisma().activity.findFirst({
+    where: {
+      details: {
+        path: ["OutlookMessageId"],
+        equals: messageId,
+      },
+    },
+    select: activityRowSelect,
+  });
+  return row ? rowToActivity(row) : null;
 }
 
 export function toSavedMeetingSummary(activity: Activity): SavedMeetingSummary {
@@ -143,78 +152,62 @@ export function toSavedMeetingSummary(activity: Activity): SavedMeetingSummary {
   };
 }
 
-async function resolveSessionOwner(): Promise<SharePointPerson | null> {
-  const session = await auth().catch(() => null);
-  const name = session?.user?.name?.trim().toLowerCase() ?? "";
-  const email = session?.user?.email?.trim().toLowerCase() ?? "";
-  if (!name && !email) return null;
-  const compactLocal = (email.split("@")[0] ?? "").replace(/[^a-z]/g, "");
-  return (
-    STANDARD_BIO_USERS.find((user) => {
-      const title = user.Title.toLowerCase();
-      if (name && title === name) return true;
-      const compactTitle = title.replace(/[^a-z]/g, "");
-      return Boolean(compactLocal && compactTitle === compactLocal);
-    }) ?? null
-  );
-}
-
 /**
  * Save the meeting behind an Outlook invite/response as a SmartCRM Activity.
- * Idempotent: the same calendar event or mail never produces a second activity.
+ * Delegates to the canonical CalendarLinkingService (idempotent, sensitivity-safe, zero unapproved contact creation).
  */
 export async function saveOutlookMeetingAsActivity(input: {
   seed?: Partial<OutlookMeetingSeed>;
   event: GraphCalendarEvent;
   companyId?: string;
   contactId?: string;
+  opportunityId?: string;
+  projectId?: string;
+  confirmConfidential?: boolean;
+  userAzureOid?: string;
+  userEmail?: string | null;
+  userName?: string | null;
+  request?: Request;
 }): Promise<{ activity: Activity; created: boolean }> {
-  const existing = await findSavedMeetingActivity({
-    eventId: input.event.id,
-    externalMessageId: input.seed?.externalMessageId,
-  });
-  if (existing) return { activity: existing, created: false };
+  const sessionUser =
+    input.userAzureOid
+      ? {
+          azureOid: input.userAzureOid,
+          email: input.userEmail ?? "",
+          name: input.userName ?? null,
+        }
+      : await getVerifiedSessionUser(input.request);
 
-  const startMs = graphEventStartMs(input.event);
-  if (!Number.isFinite(startMs)) {
-    throw new Error("The meeting in Outlook has no start time.");
+  if (!sessionUser) {
+    throw new Error("Sign in with Microsoft 365 to link this meeting to SmartCRM.");
   }
-  const endMs = graphEventEndMs(input.event);
-  const durationMinutes =
-    Number.isFinite(endMs) && endMs > startMs
-      ? Math.max(15, Math.round((endMs - startMs) / 60_000))
-      : 60;
-  const subject =
-    input.event.subject?.trim() || stripResponsePrefix(input.seed?.subject ?? "") || "Meeting";
-  const isTeams = Boolean(input.event.isOnlineMeeting || input.event.onlineMeeting?.joinUrl);
-  const activityType = isTeams ? "Teams Meeting" : "Meeting";
-  const owner = await resolveSessionOwner();
-  const description = input.event.bodyPreview?.trim() || "Saved from Outlook.";
 
-  const created = await createActivityRecord({
-    ActivityType: activityType,
-    ActivityDate: new Date(startMs).toISOString(),
-    ActivityEndDate: Number.isFinite(endMs) && endMs > startMs ? new Date(endMs).toISOString() : undefined,
-    Subject: subject,
-    ActivityDescription: description,
-    Summary: subject,
-    ActionRequired: false,
-    NextAction: "",
-    NextActionDate: "",
-    ActionStatus: startMs > Date.now() ? "Planned" : "Completed",
-    ActionOutcome: "",
-    DurationMinutes: durationMinutes,
-    M365Targets: inferM365Targets(activityType),
-    OutlookMessageId: input.seed?.externalMessageId,
-    OutlookConversationId: input.seed?.conversationId,
-    Company: input.companyId ? { CompanyID: input.companyId } : null,
-    Contact: input.contactId ? { ContactID: input.contactId } : null,
-    ActivityOwner: owner,
+  const recurrenceKey = computeRecurrenceInstanceKey(input.event);
+  if (recurrenceKey === null) {
+    throw new Error(
+      "Recurring series masters cannot be linked directly. Open a specific date occurrence in Outlook.",
+    );
+  }
+
+  const result = await linkOutlookEvent({
+    userAzureOid: sessionUser.azureOid,
+    userEmail: sessionUser.email || null,
+    userName: sessionUser.name,
+    eventId: input.event.id,
+    iCalUId: input.event.iCalUId,
+    preFetchedEvent: input.event,
+    confirmConfidential: input.confirmConfidential,
+    contactIds: input.contactId ? [input.contactId] : undefined,
+    companyIds: input.companyId ? [input.companyId] : undefined,
+    opportunityId: input.opportunityId ?? null,
+    projectId: input.projectId ?? null,
+    externalMessageId: input.seed?.externalMessageId,
+    conversationId: input.seed?.conversationId,
   });
 
-  // Create drops calendar identifiers; write them (join link, attendees) back from the event.
-  const companies = await readLiveCompanies();
-  const patch = buildActivityPatchFromCalendarEvent(created, input.event, companies);
-  const activity = await updateActivityRecord(created.ActivityID, patch);
-  return { activity, created: true };
+  if (!result.ok) {
+    throw new Error(result.message);
+  }
+
+  return { activity: result.activity, created: result.created };
 }

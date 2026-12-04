@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { NextBestActionWithCompany } from "@/lib/next-best-action-engine";
 import {
@@ -11,6 +11,7 @@ import {
   type PortfolioRecommendationDecision,
 } from "@/lib/portfolio-recommendation-decisions";
 import { company360Href } from "@/types/company-360";
+import { RELATIONSHIP_CLASSIFY_ROLES, type CompanyType } from "@/types/company-type";
 
 /**
  * Focus → Portfolio recommendations — Yes / No with comment.
@@ -24,15 +25,18 @@ export function PortfolioRecommendationsPanel({
   limit?: number;
 }) {
   const router = useRouter();
-  const [hydrated, setHydrated] = useState(false);
+  const hydrated = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false,
+  );
   const [tick, setTick] = useState(0);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [pendingDecision, setPendingDecision] =
     useState<PortfolioRecommendationDecision | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => setHydrated(true), []);
+  const [classifying, setClassifying] = useState<string | null>(null);
 
   const openItems = useMemo(() => {
     void tick;
@@ -57,6 +61,33 @@ export function PortfolioRecommendationsPanel({
     setPendingDecision(decision);
     setNote("");
     setError(null);
+  };
+
+  const chooseRole = async (item: NextBestActionWithCompany, role: CompanyType) => {
+    const key = portfolioRecommendationKey(item.companyId, item.ruleId);
+    setClassifying(key);
+    setError(null);
+    try {
+      const response = await fetch(`/api/companies/${encodeURIComponent(item.companyId)}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ CompanyTypes: [role] }),
+      });
+      if (!response.ok) throw new Error("Could not save the role.");
+      savePortfolioRecommendationDecision({
+        key,
+        decision: "yes",
+        note: role,
+        companyId: item.companyId,
+        action: item.action,
+      });
+      setTick((value) => value + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the role.");
+    } finally {
+      setClassifying(null);
+    }
   };
 
   const confirm = (item: NextBestActionWithCompany) => {
@@ -110,20 +141,34 @@ export function PortfolioRecommendationsPanel({
               </div>
 
               {!expanded ? (
-                <div className="flex shrink-0 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => beginDecision(key, "yes")}
-                    className="border border-upcycle-orange bg-upcycle-orange px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white"
-                  >
-                    Yes
-                  </button>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {item.ruleId === "classify_relationship" ? (
+                    RELATIONSHIP_CLASSIFY_ROLES.map((role) => (
+                      <button
+                        key={role}
+                        type="button"
+                        disabled={classifying === key}
+                        onClick={() => void chooseRole(item, role)}
+                        className="rounded-md border border-carbon-blue/20 bg-white px-2.5 py-1 text-[13px] font-semibold text-carbon-blue disabled:opacity-50"
+                      >
+                        {role}
+                      </button>
+                    ))
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => beginDecision(key, "yes")}
+                      className="rounded-md border border-carbon-blue/20 bg-white px-2.5 py-1 text-[13px] font-semibold text-carbon-blue"
+                    >
+                      Yes
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => beginDecision(key, "no")}
-                    className="border border-carbon-blue/20 bg-white px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/70"
+                    className="rounded-md border border-carbon-blue/20 bg-white px-2.5 py-1 text-[13px] font-semibold text-carbon-blue/70"
                   >
-                    No
+                    Set aside
                   </button>
                 </div>
               ) : null}
@@ -133,8 +178,8 @@ export function PortfolioRecommendationsPanel({
               <div className="mt-3 border-t border-carbon-blue/8 pt-3">
                 <p className="mb-2 text-[12px] font-medium text-carbon-blue/70">
                   {pendingDecision === "yes"
-                    ? "Yes — open this company and act on the recommendation."
-                    : "No — tell SmartCRM why so it stops suggesting this."}
+                    ? "Yes opens this company so you can act on the recommendation."
+                    : "Set aside tells SmartCRM why it should stop suggesting this."}
                 </p>
                 <label className="block">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/60">
@@ -175,7 +220,7 @@ export function PortfolioRecommendationsPanel({
                         : "border-carbon-blue/20 bg-white text-carbon-blue/70"
                     }`}
                   >
-                    {pendingDecision === "yes" ? "Confirm Yes" : "Confirm No"}
+                    {pendingDecision === "yes" ? "Confirm yes" : "Set aside"}
                   </button>
                   <button
                     type="button"

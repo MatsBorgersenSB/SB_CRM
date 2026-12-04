@@ -22,7 +22,7 @@ export function WorkspaceHeader({
         <p className="truncate text-[12px] font-medium tracking-tight text-muted-foreground">
           {scope}
         </p>
-        <p className="truncate font-semibold tracking-tight text-foreground">{title}</p>
+        <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">{title}</h1>
         {context ? (
           <div className="hidden truncate text-sm leading-relaxed text-muted-foreground sm:block">
             {context}

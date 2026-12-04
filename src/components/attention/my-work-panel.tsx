@@ -1,12 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import type { MyWorkItem, MyWorkQueue } from "@/lib/my-work-queue";
 import { flattenMyWorkQueue } from "@/lib/my-work-queue";
 
 const KIND_LABEL: Record<MyWorkItem["kind"], string> = {
   company: "Company",
-  opportunity: "Deal",
+  opportunity: "Opportunity",
   task: "Yours",
   shared_task: "Watching",
 };
@@ -18,8 +19,9 @@ type MyWorkPanelProps = {
 };
 
 export function MyWorkPanel({ queue, limit = 8 }: MyWorkPanelProps) {
+  const [showAll, setShowAll] = useState(false);
   const items = flattenMyWorkQueue(queue);
-  const visible = items.slice(0, limit);
+  const visible = showAll ? items : items.slice(0, limit);
   const hidden = items.length - visible.length;
 
   if (items.length === 0) {
@@ -32,9 +34,6 @@ export function MyWorkPanel({ queue, limit = 8 }: MyWorkPanelProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[12px] text-carbon-blue/55">
-        Open one · do the next step · that is collaboration.
-      </p>
       <ul className="divide-y divide-carbon-blue/8 border border-carbon-blue/10">
         {visible.map((item) => (
           <li key={item.id}>
@@ -55,18 +54,19 @@ export function MyWorkPanel({ queue, limit = 8 }: MyWorkPanelProps) {
                 {item.why}
                 {item.companyName ? ` · ${item.companyName}` : ""}
               </p>
-              <p className="text-[12px] font-medium text-upcycle-orange">{item.next}</p>
+              <p className="text-[12px] font-medium text-carbon-blue">{item.next}</p>
             </Link>
           </li>
         ))}
       </ul>
       {hidden > 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">
-          {hidden} more ·{" "}
-          <Link href="/activities?filter=my_tasks" className="font-medium text-carbon-blue hover:text-upcycle-orange">
-            See all your jobs
-          </Link>
-        </p>
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="self-start text-[13px] font-semibold text-carbon-blue hover:text-upcycle-orange"
+        >
+          Show {hidden} more
+        </button>
       ) : null}
     </div>
   );

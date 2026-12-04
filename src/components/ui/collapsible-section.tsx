@@ -57,7 +57,7 @@ export function CollapsibleSection({
           ) : null}
         </div>
         <ChevronDown
-          className={`mt-0.5 size-4 shrink-0 text-carbon-blue/50 transition-transform ${
+          className={`mt-0.5 size-4 shrink-0 text-carbon-blue/50 transition-transform motion-reduce:transition-none ${
             open ? "rotate-180" : ""
           }`}
         />

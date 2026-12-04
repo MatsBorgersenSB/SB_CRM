@@ -1,111 +1,83 @@
 import { NextResponse } from "next/server";
-import { resolveActivityAttendeeEmails } from "@/lib/activity-attendees";
-import {
-  outlookMeetingComposeHref,
-  teamsMeetingComposeHref,
-} from "@/lib/compose-actions";
-import { createTeamsCalendarEvent } from "@/lib/m365/create-teams-event";
-import { linkMatchingOutlookEventToActivity } from "@/lib/m365/link-outlook-event-to-activity";
-import { readLiveCompanies } from "@/lib/prisma-data";
-import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
-import { getServerSharePointServices } from "@/services/sharepoint/factory";
-import { inferM365Targets } from "@/lib/activity-workspace";
-
-function meetingEndIso(startIso: string, durationMinutes: number | undefined): string {
-  const start = new Date(startIso);
-  if (Number.isNaN(start.getTime())) return startIso;
-  return new Date(start.getTime() + Math.max(durationMinutes ?? 60, 15) * 60_000).toISOString();
-}
-
-function bodyToPlain(body: string): string {
-  return body
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .trim();
-}
+import { scheduleActivityInOutlook } from "@/lib/calendar-linking-service";
+import { getVerifiedSessionUser } from "@/lib/m365/session-graph-user";
 
 /**
  * POST /api/activities/[id]/schedule-teams
  *
- * Creates a Teams online meeting on the user's calendar when Graph allows it,
- * writes the join link back onto the activity, and always returns a URL to open.
+ * Writes a calendar meeting directly to the authenticated user's Microsoft 365
+ * mailbox via CalendarLinkingService (two-phase transactionId idempotency).
+ * Never fakes TeamsScheduled = true or falls back to a second compose window.
  */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const user = await getVerifiedSessionUser(request);
+  if (!user) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "m365_not_connected",
+        error: "Sign in with Microsoft 365 to create Outlook meetings.",
+        reconsentUrl: "/api/auth/signin/microsoft-entra-id?prompt=consent",
+      },
+      { status: 401 },
+    );
+  }
+
   const { id } = await params;
+  const extra = (await request.json().catch(() => ({}))) as {
+    title?: string;
+    body?: string;
+    isOnlineMeeting?: boolean;
+  };
 
   try {
-    const extra = (await request.json().catch(() => ({}))) as {
-      title?: string;
-      body?: string;
-    };
+    const result = await scheduleActivityInOutlook({
+      activityId: id,
+      userAzureOid: user.azureOid,
+      userEmail: user.email || null,
+      userName: user.name,
+      title: extra.title,
+      body: extra.body,
+      isOnlineMeeting: extra.isOnlineMeeting,
+    });
 
-    const { activities } = getServerSharePointServices();
-    const activity = await activities.getById(id);
-    const companies = await readLiveCompanies();
-
-    const existing = await linkMatchingOutlookEventToActivity(activity, companies);
-    if (existing.linked) {
-      return NextResponse.json({
-        activity: existing.activity,
-        createdOnGraph: false,
-        linkedExisting: true,
-        attendeeCount: resolveActivityAttendeeEmails(existing.activity, companies).length,
-        openUrl: existing.webLink || existing.joinUrl,
-        teamsComposeUrl: existing.joinUrl,
-      });
+    if (!result.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: result.code,
+          error: result.message,
+          reconsentUrl: result.reconsentUrl,
+          activity: result.activity,
+        },
+        { status: result.httpStatus },
+      );
     }
 
-    const attendees = resolveActivityAttendeeEmails(activity, companies);
-    const title = extra.title?.trim() || activity.Subject;
-    const body = extra.body?.trim() || activity.ActivityDescription || activity.Summary || title;
-    const startIso = activity.ActivityDate;
-    const endIso = meetingEndIso(startIso, activity.DurationMinutes);
-
-    const created = await createTeamsCalendarEvent({
-      subject: title,
-      body,
-      startIso,
-      endIso,
-      attendeeEmails: attendees,
-    });
-
-    const fallbackOutlook = outlookMeetingComposeHref(attendees, title, bodyToPlain(body), {
-      startTime: startIso,
-      endTime: endIso,
-      location: "Microsoft Teams Meeting",
-    });
-    const fallbackTeams = teamsMeetingComposeHref(title, bodyToPlain(body), {
-      attendees,
-      startTime: startIso,
-      endTime: endIso,
-    });
-
-    const updated = await activities.update(id, {
-      ActivityType: "Teams Meeting",
-      M365Targets: {
-        ...inferM365Targets("Teams Meeting"),
-        ...(activity.M365Targets ?? {}),
-        outlook: true,
-        teams: true,
-      },
-      TeamsScheduled: true,
-      TeamsEventId: created?.eventId || activity.TeamsEventId,
-      TeamsJoinUrl: created?.joinUrl || activity.TeamsJoinUrl,
-      TeamsWebLink: created?.webLink || activity.TeamsWebLink,
-    });
-
     return NextResponse.json({
-      activity: updated,
-      createdOnGraph: Boolean(created?.eventId),
-      attendeeCount: attendees.length,
-      openUrl: created?.webLink || created?.joinUrl || fallbackOutlook,
-      teamsComposeUrl: fallbackTeams,
+      ok: true,
+      activity: result.activity,
+      createdOnGraph: !result.alreadyLinked,
+      linkedExisting: result.alreadyLinked,
+      eventId: result.eventId,
+      joinUrl: result.joinUrl,
+      webLink: result.webLink,
+      openUrl: result.webLink || result.joinUrl,
+      warning: result.warning,
     });
   } catch (error) {
-    return sharePointErrorResponse(error);
+    console.error("[api/activities/[id]/schedule-teams] error:", error);
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "graph_error",
+        error:
+          error instanceof Error ? error.message : "Failed to create Outlook meeting.",
+      },
+      { status: 500 },
+    );
   }
 }

@@ -85,7 +85,7 @@ export function AttentionSeverityGroup({
 
   const label = {
     urgent: "Urgent",
-    needs_attention: "Needs Attention",
+    needs_attention: "Needs attention",
     waiting: "Waiting",
     healthy: "Healthy",
     completed: "Completed",

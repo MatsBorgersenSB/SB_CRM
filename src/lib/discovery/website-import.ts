@@ -174,6 +174,7 @@ function buildContactCreateData(
     jobTitle: discovered.jobTitle.trim() || null,
     status: "active" as const,
     emails: email ? [{ address: email, type: "work", isPrimary: true }] : [],
+    primaryEmail: email || null,
     phoneNumbers: phone ? [{ number: phone, type: "mobile", isPrimary: true }] : [],
     ...(ownerId ? { ownerId } : {}),
   };
