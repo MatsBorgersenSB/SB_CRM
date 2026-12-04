@@ -1,9 +1,15 @@
+import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 
 /**
  * FS-016 — Playwright E2E configuration (local + CI).
+ * Signed-in workspace tests run only when `playwright/.auth/user.json` exists.
+ * That file is gitignored. Refresh it by signing in once in the Playwright browser.
  * @see https://playwright.dev/docs/test-configuration
  */
+const signedInStorage = "playwright/.auth/user.json";
+const hasSignedInSession = existsSync(signedInStorage);
+
 export default defineConfig({
   testDir: "tests/e2e",
   fullyParallel: true,
@@ -20,9 +26,22 @@ export default defineConfig({
   },
   projects: [
     {
-      name: "chromium",
+      name: "public",
+      testMatch: /health-and-auth\.spec\.ts/,
       use: { ...devices["Desktop Chrome"] },
     },
+    ...(hasSignedInSession
+      ? [
+          {
+            name: "signed-in",
+            testMatch: /(workspaces|opportunities)\.spec\.ts/,
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: signedInStorage,
+            },
+          },
+        ]
+      : []),
   ],
   webServer: {
     command: "npm run dev",

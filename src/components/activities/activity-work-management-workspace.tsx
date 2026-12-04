@@ -1,10 +1,11 @@
 "use client";
 
-import { formatShortDate } from "@/lib/regional-format-preference";
+import { formatShortDate, formatTime } from "@/lib/regional-format-preference";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CalendarDays, Plus } from "lucide-react";
+import { CalendarDays, Download, Plus, RefreshCw, Video } from "lucide-react";
+import type { UntrackedOutlookCalendarEvent } from "@/app/api/m365/calendar/upcoming/route";
 import { ActivityAgendaView } from "@/components/activities/activity-agenda-view";
 import { ActivityBoardView } from "@/components/activities/activity-board-view";
 import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
@@ -473,9 +474,9 @@ export function ActivityWorkManagementWorkspace({
         <>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
-              <h2 className="text-lg font-semibold leading-snug tracking-tight text-carbon-blue">
+              <h1 className="text-lg font-semibold leading-snug tracking-tight text-carbon-blue">
                 {mission.attention.headline}
-              </h2>
+              </h1>
               <p className="mt-1 text-[13px] text-carbon-blue/55">
                 {allRows.length.toLocaleString("en-GB")} total activities recorded · press{" "}
                 <kbd className="border border-carbon-blue/15 bg-carbon-blue/[0.03] px-1 py-0.5 font-mono text-[11px] text-carbon-blue/70">
@@ -558,6 +559,8 @@ export function ActivityWorkManagementWorkspace({
         </>
       )}
 
+      <OutlookCalendarInboxStrip onLinked={refreshActivities} />
+
       <ActivityQuickPeekDrawer
         row={selectedRow}
         index={selectedIndex}
@@ -616,9 +619,9 @@ function EmptyActivities({
       className={`${WORKSPACE_PANEL_SURFACE} flex flex-col items-start gap-4 px-6 py-10 sm:px-8`}
     >
       <div className="max-w-xl">
-        <h2 className="text-lg font-semibold leading-snug tracking-tight text-carbon-blue">
+        <h1 className="text-lg font-semibold leading-snug tracking-tight text-carbon-blue">
           Nothing planned yet
-        </h2>
+        </h1>
         {mailCount > 0 ? (
           <p className="mt-2 text-sm leading-relaxed text-carbon-blue/70">
             SmartCRM is already following your Outlook mail — {mailCount.toLocaleString("en-GB")}{" "}
@@ -648,6 +651,240 @@ function EmptyActivities({
           Open the calendar
         </Link>
       </div>
+    </section>
+  );
+}
+
+/**
+ * Opt-in Outlook & Teams calendar inbox strip (only visible to the signed-in user).
+ * Lets colleagues link non-private Outlook/Teams meetings directly into SmartCRM
+ * without automatically ingesting personal appointments.
+ */
+function OutlookCalendarInboxStrip({
+  onLinked,
+}: {
+  onLinked: (activity?: Activity) => void;
+}) {
+  const [events, setEvents] = useState<UntrackedOutlookCalendarEvent[]>([]);
+  const [connected, setConnected] = useState<boolean | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [linkingId, setLinkingId] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    fetch("/api/m365/calendar/upcoming?days=30", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setConnected(false);
+          setEvents([]);
+          setErrorCode("FETCH_FAILED");
+          return;
+        }
+        const data = (await res.json()) as {
+          connected?: boolean;
+          events?: UntrackedOutlookCalendarEvent[];
+          errorCode?: string;
+        };
+        if (!active) return;
+        setConnected(Boolean(data.connected));
+        setErrorCode(data.errorCode ?? null);
+        setEvents(Array.isArray(data.events) ? data.events : []);
+      })
+      .catch((error: unknown) => {
+        if (!active || (error instanceof DOMException && error.name === "AbortError")) return;
+        setConnected(false);
+        setEvents([]);
+        setErrorCode("FETCH_FAILED");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [reloadTick]);
+
+  const handleRefresh = useCallback(() => {
+    setLoading(true);
+    setLinkError(null);
+    setReloadTick((v) => v + 1);
+  }, []);
+
+  const linkEvent = async (ev: UntrackedOutlookCalendarEvent) => {
+    setLinkingId(ev.id);
+    setLinkError(null);
+    try {
+      const res = await fetch("/api/calendar/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId: ev.id,
+          companyIds: ev.suggestedCompanyId ? [ev.suggestedCompanyId] : undefined,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        activity?: Activity;
+        message?: string;
+      } | null;
+      if (!res.ok || data?.ok === false) {
+        setLinkError(data?.message || "Could not link this Outlook meeting to SmartCRM.");
+        return;
+      }
+      setEvents((curr) => curr.filter((item) => item.id !== ev.id));
+      onLinked(data?.activity);
+    } catch {
+      setLinkError("Network error while linking this Outlook meeting.");
+    } finally {
+      setLinkingId(null);
+    }
+  };
+
+  if (loading && connected === null) return null;
+
+  if (connected === false) {
+    const canReconnect = errorCode !== "ENCRYPTION_SECRET_MISSING";
+    return (
+      <section
+        aria-label="Outlook calendar connection"
+        className="flex flex-wrap items-center justify-between gap-3 border border-upcycle-orange/30 bg-upcycle-orange/[0.05] px-4 py-3 text-[13px] text-carbon-blue"
+      >
+        <p>
+          {errorCode === "ENCRYPTION_SECRET_MISSING"
+            ? "Outlook and Teams meetings are not synced — TOKEN_ENCRYPTION_SECRET is missing on this server."
+            : "Outlook and Teams meetings are not synced. Reconnect Microsoft 365 to see and link your meetings."}
+        </p>
+        {canReconnect ? (
+          <button
+            type="button"
+            onClick={() =>
+              window.location.assign("/api/auth/m365/login?prompt=consent&returnTo=%2Factivities")
+            }
+            className="inline-flex shrink-0 items-center border border-upcycle-orange bg-upcycle-orange px-3 py-1.5 text-xs font-semibold text-white hover:bg-upcycle-orange/90"
+          >
+            Reconnect Microsoft 365
+          </button>
+        ) : null}
+      </section>
+    );
+  }
+
+  if (events.length === 0) return null;
+
+  const visible = showAll ? events : events.slice(0, 5);
+
+  return (
+    <section
+      aria-label="Unlinked Outlook and Teams meetings"
+      className={`${WORKSPACE_PANEL_SURFACE} px-5 py-4 sm:px-6`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-carbon-blue/10 pb-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-upcycle-orange">
+            Only visible to you · Outlook &amp; Teams
+          </p>
+          <p className="mt-0.5 text-[13px] text-carbon-blue/70">
+            {events.length} unlinked meeting{events.length === 1 ? "" : "s"} in your Outlook
+            calendar (private meetings stay excluded). Link a meeting to share it in SmartCRM.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 border border-carbon-blue/15 bg-white px-2.5 py-1.5 text-xs font-medium text-carbon-blue hover:border-upcycle-orange disabled:opacity-50"
+        >
+          <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+          Sync Outlook
+        </button>
+      </div>
+
+      {linkError ? (
+        <p className="mt-3 border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+          {linkError}
+        </p>
+      ) : null}
+
+      <ul className="divide-y divide-carbon-blue/10">
+        {visible.map((ev) => {
+          const start = new Date(ev.startDate);
+          const whenLabel = `${formatShortDate(start)} · ${formatTime(start)}`;
+          const isBusy = linkingId === ev.id;
+          return (
+            <li
+              key={ev.id}
+              className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-[13px]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-carbon-blue">{ev.subject}</span>
+                  {ev.isTeams ? (
+                    <span className="inline-flex items-center gap-1 border border-carbon-blue/15 bg-carbon-blue/[0.03] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue/70">
+                      <Video className="size-3" />
+                      Teams
+                    </span>
+                  ) : null}
+                  {ev.suggestedCompanyName ? (
+                    <span className="text-xs text-carbon-blue/65">
+                      · {ev.suggestedCompanyName}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-0.5 text-xs text-carbon-blue/55">
+                  {whenLabel}
+                  {ev.attendees.length > 0
+                    ? ` · ${ev.attendees.length} attendee${ev.attendees.length === 1 ? "" : "s"}`
+                    : ""}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {ev.joinUrl ? (
+                  <a
+                    href={ev.joinUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 border border-carbon-blue/15 bg-white px-2.5 py-1.5 text-xs font-semibold text-carbon-blue hover:border-upcycle-orange hover:text-upcycle-orange"
+                  >
+                    <Video className="size-3.5" />
+                    Join
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void linkEvent(ev)}
+                  className="inline-flex items-center gap-1.5 border border-upcycle-orange bg-upcycle-orange px-3 py-1.5 text-xs font-semibold text-white hover:bg-upcycle-orange/90 disabled:opacity-50"
+                >
+                  <Download className="size-3.5" />
+                  {isBusy ? "Linking…" : "Link to SmartCRM"}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      {events.length > 5 ? (
+        <div className="mt-2 border-t border-carbon-blue/10 pt-2">
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="text-xs font-semibold text-carbon-blue/65 hover:text-upcycle-orange"
+          >
+            {showAll ? "Show fewer" : `Show all ${events.length} Outlook meetings`}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

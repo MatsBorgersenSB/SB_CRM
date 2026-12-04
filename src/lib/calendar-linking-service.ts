@@ -266,7 +266,7 @@ function mapFetchFailure(
       httpStatus: 403,
       code: "m365_not_connected",
       message: failure.message,
-      reconsentUrl: "/api/auth/signin/microsoft-entra-id?prompt=consent",
+      reconsentUrl: "/api/auth/m365/login?prompt=consent",
     };
   }
   if (failure.code === "RECONSENT_REQUIRED") {
@@ -274,7 +274,7 @@ function mapFetchFailure(
       httpStatus: 403,
       code: "reconsent_required",
       message: "Microsoft 365 calendar permissions need to be reconnected.",
-      reconsentUrl: "/api/auth/signin/microsoft-entra-id?prompt=consent",
+      reconsentUrl: "/api/auth/m365/login?prompt=consent",
     };
   }
   if (failure.code === "NOT_FOUND") {
@@ -1422,6 +1422,7 @@ export async function scheduleActivityInOutlook(input: {
     smartcrmActivityId: activity.ActivityID,
     transactionId,
     isRetry,
+    isOnlineMeeting: isTeams,
     subject: input.title?.trim() || activity.Subject,
     startIso,
     endIso,

@@ -94,15 +94,27 @@ export async function createTeamsCalendarEvent(input: {
   transactionId?: string;
   smartcrmActivityId?: string;
   isRetry?: boolean;
+  isOnlineMeeting?: boolean;
 }): Promise<CreateTeamsCalendarEventResult> {
   const oid = input.userAzureOid ?? (await getSessionAzureOid().catch(() => undefined));
   const token = await getStrictM365AccessToken(oid);
   if (!token.ok) {
+    const message =
+      token.code === "ENCRYPTION_SECRET_MISSING"
+        ? "This server is missing TOKEN_ENCRYPTION_SECRET and cannot read the saved Microsoft 365 connection."
+        : token.code === "DECRYPT_FAILED"
+          ? "The saved Microsoft 365 connection was encrypted with another secret. Reconnect Microsoft 365 to schedule Outlook meetings."
+          : token.code === "REFRESH_FAILED"
+            ? "Your Microsoft 365 session expired. Reconnect Microsoft 365 to schedule Outlook meetings."
+            : "Connect your Microsoft 365 account in SmartCRM before scheduling Outlook meetings.";
     return {
       ok: false,
       code: "NOT_CONNECTED",
-      message: "Connect your Microsoft 365 account in SmartCRM before scheduling Outlook meetings.",
-      reconsentUrl: "/api/m365/auth/connect?prompt=consent",
+      message,
+      reconsentUrl:
+        token.code === "ENCRYPTION_SECRET_MISSING"
+          ? undefined
+          : "/api/auth/m365/login?prompt=consent",
     };
   }
 
@@ -111,7 +123,7 @@ export async function createTeamsCalendarEvent(input: {
       ok: false,
       code: "RECONSENT_REQUIRED",
       message: "Outlook calendar write permission (Calendars.ReadWrite) is required. Reconnect Microsoft 365 to grant access.",
-      reconsentUrl: "/api/m365/auth/connect?prompt=consent",
+      reconsentUrl: "/api/auth/m365/login?prompt=consent",
     };
   }
 
@@ -145,6 +157,7 @@ export async function createTeamsCalendarEvent(input: {
     type: "required" as const,
   }));
 
+  const includeTeams = input.isOnlineMeeting !== false;
   const payload: Record<string, unknown> = {
     subject: input.subject,
     body: {
@@ -154,8 +167,9 @@ export async function createTeamsCalendarEvent(input: {
     start: { dateTime: wallClockUtc(input.startIso), timeZone: "UTC" },
     end: { dateTime: wallClockUtc(input.endIso), timeZone: "UTC" },
     attendees,
-    isOnlineMeeting: true,
-    onlineMeetingProvider: "teamsForBusiness",
+    ...(includeTeams
+      ? { isOnlineMeeting: true, onlineMeetingProvider: "teamsForBusiness" }
+      : { isOnlineMeeting: false }),
   };
 
   if (input.transactionId?.trim()) {
@@ -222,7 +236,7 @@ export async function createTeamsCalendarEvent(input: {
           code: "RECONSENT_REQUIRED",
           message: "Outlook calendar write permission was denied. Reconnect Microsoft 365 to grant Calendars.ReadWrite.",
           graphRequestId: error.graphRequestId,
-          reconsentUrl: "/api/m365/auth/connect?prompt=consent",
+          reconsentUrl: "/api/auth/m365/login?prompt=consent",
         };
       }
       if (error.isThrottled) {

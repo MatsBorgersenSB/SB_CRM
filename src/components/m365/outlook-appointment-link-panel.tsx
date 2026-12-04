@@ -39,6 +39,7 @@ type Props = {
   outlookHost?: string | null;
   isUnsavedDraft?: boolean;
   onLinkedChange?: () => void;
+  onRetryContext?: () => void;
 };
 
 export function OutlookAppointmentLinkPanel({
@@ -46,6 +47,7 @@ export function OutlookAppointmentLinkPanel({
   outlookHost,
   isUnsavedDraft,
   onLinkedChange,
+  onRetryContext,
 }: Props) {
   const [inspect, setInspect] = useState<InspectOutlookEventResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -151,6 +153,16 @@ export function OutlookAppointmentLinkPanel({
         <p className="mt-1 text-[12px] leading-snug text-carbon-blue/70">
           Save or send this meeting in Outlook first, then link it to SmartCRM.
         </p>
+        {onRetryContext ? (
+          <button
+            type="button"
+            onClick={onRetryContext}
+            className="mt-2 inline-flex items-center gap-1.5 border border-carbon-blue/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-carbon-blue hover:border-upcycle-orange hover:text-upcycle-orange"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Check again
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -191,25 +203,49 @@ export function OutlookAppointmentLinkPanel({
   }
 
   if (inspect.status === "error") {
+    const errorCode = inspect.code as string;
     const needsAuth =
-      inspect.code === "reconsent_required" || inspect.code === "m365_not_connected";
+      errorCode === "reconsent_required" || errorCode === "m365_not_connected";
+    const reconnectHref = buildSmartCrmUrl(
+      inspect.reconsentUrl || "/api/auth/m365/login?prompt=consent",
+    );
     return (
       <div className="border-b border-carbon-blue/10 bg-red-50/60 px-4 py-3">
         <p className="text-[11px] font-semibold text-red-900">Calendar connection needed</p>
         <p className="mt-0.5 text-[11px] text-red-800">{inspect.message}</p>
-        {needsAuth ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {needsAuth ? (
+            <a
+              href={reconnectHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 border border-upcycle-orange bg-upcycle-orange px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white hover:opacity-90"
+            >
+              Reconnect Microsoft 365
+            </a>
+          ) : null}
+          {errorCode === "unauthorized" ? (
+            <button
+              type="button"
+              onClick={() => {
+                void openOutlookSignInDialog(() => {
+                  void loadInspection();
+                });
+              }}
+              className="inline-flex items-center gap-1.5 border border-upcycle-orange bg-upcycle-orange px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white"
+            >
+              Sign in
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={() => {
-              void openOutlookSignInDialog(() => {
-                void loadInspection();
-              });
-            }}
-            className="mt-2 inline-flex items-center gap-1.5 border border-upcycle-orange bg-upcycle-orange px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white"
+            onClick={() => void loadInspection()}
+            className="inline-flex items-center gap-1 border border-carbon-blue/20 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue hover:border-upcycle-orange"
           >
-            Reconnect Microsoft 365
+            <RefreshCw className="h-3 w-3" />
+            Check again
           </button>
-        ) : null}
+        </div>
       </div>
     );
   }

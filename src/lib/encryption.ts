@@ -9,6 +9,11 @@ const VERSION_PREFIX = "enc:v1:";
  * Derive a 32-byte AES key from TOKEN_ENCRYPTION_SECRET.
  * Dev fallback: deterministic SHA-256 of a local-only salt (never use in production).
  */
+/** True when local dev is using the built-in key instead of TOKEN_ENCRYPTION_SECRET. */
+export function usesDevEncryptionFallback(): boolean {
+  return !process.env.TOKEN_ENCRYPTION_SECRET?.trim() && process.env.NODE_ENV !== "production";
+}
+
 function resolveEncryptionKey(): Buffer {
   const secret = process.env.TOKEN_ENCRYPTION_SECRET?.trim();
   if (secret) {

@@ -61,6 +61,8 @@ declare namespace Office {
     saveAsync?: (
       callback: (result: AsyncResult<{ itemId?: string } | string>) => void,
     ) => void;
+    /** Compose mode does not populate `itemId`. Saved appointments still return an id here. */
+    getItemIdAsync?: (callback: (result: AsyncResult<string>) => void) => void;
     getConversationIdAsync?: (
       callback: (result: AsyncResult<string>) => void,
     ) => void;

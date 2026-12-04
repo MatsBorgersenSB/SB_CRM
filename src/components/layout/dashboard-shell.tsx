@@ -434,7 +434,7 @@ function DashboardShellContent({
                     type="button"
                     data-today-action
                     onClick={() => doVerb(leadItem)}
-                    className="inline-flex h-9 items-center rounded-md bg-upcycle-orange px-3 text-sm font-medium text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange active:scale-[0.98]"
+                    className="inline-flex min-h-9 max-w-full items-center whitespace-normal rounded-md bg-upcycle-orange px-3 py-2 text-left text-sm font-medium leading-snug text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange active:scale-[0.98]"
                   >
                     {sentenceCaseAction(leadItem.suggestedAiAction)}
                     <span className="ml-2 text-[11px] font-semibold opacity-80">Alt+A</span>

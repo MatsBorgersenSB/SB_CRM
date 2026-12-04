@@ -4,6 +4,13 @@ import { auth } from "@/lib/auth";
 import { buildM365AuthorizationUrl } from "@/lib/m365-client";
 
 const STATE_COOKIE = "smartcrm_m365_oauth_state";
+const RETURN_COOKIE = "smartcrm_m365_oauth_return";
+
+function sanitizeReturnTo(raw: string | null): string | null {
+  const value = raw?.trim() ?? "";
+  if (!value.startsWith("/") || value.startsWith("//")) return null;
+  return value.slice(0, 300);
+}
 
 /**
  * Start Microsoft 365 Graph OAuth (delegated).
@@ -21,7 +28,9 @@ export async function GET(request: Request) {
 
   try {
     const state = randomBytes(24).toString("hex");
-    const prompt = new URL(request.url).searchParams.get("prompt");
+    const reqUrl = new URL(request.url);
+    const prompt = reqUrl.searchParams.get("prompt");
+    const returnTo = sanitizeReturnTo(reqUrl.searchParams.get("returnTo"));
     const url = buildM365AuthorizationUrl(
       state,
       prompt === "consent" ? { prompt: "consent" } : undefined,
@@ -36,6 +45,15 @@ export async function GET(request: Request) {
       path: "/",
       maxAge: 60 * 10,
     });
+    if (returnTo) {
+      response.cookies.set(RETURN_COOKIE, returnTo, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure,
+        path: "/",
+        maxAge: 60 * 10,
+      });
+    }
     return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "OAuth login failed";

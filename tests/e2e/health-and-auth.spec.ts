@@ -13,7 +13,7 @@ test.describe("FS-016 · Health & auth smoke", () => {
     await page.goto("/");
     await expect(page).toHaveURL(/\/auth\/signin/);
     await expect(
-      page.getByRole("button", { name: /Sign in with Microsoft 365/i }),
+      page.getByRole("link", { name: /Sign in with Microsoft 365/i }),
     ).toBeVisible();
   });
 

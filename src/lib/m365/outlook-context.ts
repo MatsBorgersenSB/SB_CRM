@@ -240,6 +240,35 @@ function isOfficeAsyncSuccess(status: unknown): boolean {
   }
 }
 
+/**
+ * Read mode exposes `item.itemId`. The appointment editor (compose) leaves it
+ * empty even after the meeting has been sent. `getItemIdAsync` returns the
+ * saved id without writing the item again.
+ */
+function readAppointmentItemId(item: Office.MailboxItem): Promise<string> {
+  const syncId = typeof item.itemId === "string" ? item.itemId.trim() : "";
+  if (syncId || typeof item.getItemIdAsync !== "function") {
+    return Promise.resolve(syncId);
+  }
+  return withOfficeTimeout(
+    new Promise((resolve) => {
+      try {
+        item.getItemIdAsync!((result) => {
+          if (!isOfficeAsyncSuccess(result.status)) {
+            resolve("");
+            return;
+          }
+          const value = result.value;
+          resolve(typeof value === "string" ? value.trim() : "");
+        });
+      } catch {
+        resolve("");
+      }
+    }),
+    "",
+  );
+}
+
 function mapEmailAddressDetails(
   entries: Array<{ emailAddress?: string; displayName?: string }> | null | undefined,
 ): OutlookComposeRecipient[] {
@@ -1642,16 +1671,10 @@ export async function resolveOutlookAppointmentContext(): Promise<OutlookAppoint
       };
     }
 
-    const rawItemId = typeof item.itemId === "string" ? item.itemId.trim() : "";
-    const hostName =
-      (mailbox as { diagnostics?: { hostName?: string } }).diagnostics?.hostName ?? null;
+    const rawItemId = await readAppointmentItemId(item);
     let normalizedId: string | null = null;
     if (rawItemId) {
-      if (mailboxHostUsesRestItemIds(hostName)) {
-        normalizedId = rawItemId;
-      } else {
-        normalizedId = toGraphRestMessageId(rawItemId) || rawItemId;
-      }
+      normalizedId = convertToRestId(mailbox, rawItemId) || toGraphRestMessageId(rawItemId) || rawItemId;
     }
 
     const subject = typeof item.subject === "string" ? item.subject.trim() || null : null;

@@ -206,13 +206,13 @@ export function AttentionQueueTable({
       ) : null}
     <WorkspaceTable>
       <colgroup>
-        <col className="w-[10%]" />
-        <col className="w-[15%]" />
-        <col className="w-[26%]" />
-        <col className="w-[17%]" />
+        <col className="w-[9%]" />
+        <col className="w-[16%]" />
+        <col className="w-[22%]" />
+        <col className="w-[16%]" />
+        <col className="w-[18%]" />
         <col className="w-[9%]" />
         <col className="w-[10%]" />
-        <col className="w-[13%]" />
       </colgroup>
       <WorkspaceTableHead>
         <WorkspaceTableHeadRow>
@@ -249,18 +249,18 @@ export function AttentionQueueTable({
                 </span>
               </WorkspaceTableBodyCell>
               <WorkspaceTableBodyCell>
-                <div className="flex min-w-0 items-center gap-1.5">
+                <div className="flex min-w-0 items-start gap-1.5">
                   <ObjectTypeIcon objectType={item.objectType} />
                   <span className="sr-only">{item.objectType}</span>
                   <Link
                     href={item.href}
-                    className="truncate font-semibold text-carbon-blue hover:text-upcycle-orange"
+                    className="min-w-0 flex-1 whitespace-normal font-semibold text-carbon-blue hover:text-upcycle-orange"
                   >
                     {attentionWho(item).person ?? attentionWho(item).label}
                   </Link>
                 </div>
                 {attentionWho(item).person && attentionWho(item).company ? (
-                  <p className="mt-0.5 truncate text-[13px] text-carbon-blue/70">
+                  <p className="mt-0.5 whitespace-normal text-[13px] text-carbon-blue/70">
                     {attentionWho(item).company}
                   </p>
                 ) : null}
@@ -272,32 +272,34 @@ export function AttentionQueueTable({
               </WorkspaceTableBodyCell>
               <WorkspaceTableBodyCell className="overflow-visible">
                 {onDoVerb ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col items-start gap-1.5">
                     <button
                       type="button"
                       data-row-verb
                       onClick={() => onDoVerb(item)}
-                      className="inline-flex h-8 items-center rounded-md border border-carbon-blue/20 bg-white px-2.5 text-[13px] font-semibold text-carbon-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange active:scale-[0.98]"
+                      className="inline-flex min-h-8 max-w-full items-center whitespace-normal rounded-md border border-carbon-blue/20 bg-white px-2.5 py-1.5 text-left text-[13px] font-semibold leading-snug text-carbon-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange active:scale-[0.98]"
                     >
                       {sentenceCaseAction(item.suggestedAiAction)}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleNoAction(item)}
-                      className="inline-flex h-8 items-center rounded-md text-[13px] font-semibold text-carbon-blue/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange"
-                    >
-                      Set aside
-                    </button>
-                    {alternates.length > 0 ? (
-                      <AttentionActionButtons
-                        actions={alternates}
-                        attentionItem={item}
-                        onDraftEmail={onDraftEmail}
-                        onDoVerb={onDoVerb}
-                        onScheduleMeeting={onScheduleMeeting}
-                        menuLabel="Other"
-                      />
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <button
+                        type="button"
+                        onClick={() => handleNoAction(item)}
+                        className="inline-flex min-h-8 items-center rounded-md text-[13px] font-semibold text-carbon-blue/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange"
+                      >
+                        Set aside
+                      </button>
+                      {alternates.length > 0 ? (
+                        <AttentionActionButtons
+                          actions={alternates}
+                          attentionItem={item}
+                          onDraftEmail={onDraftEmail}
+                          onDoVerb={onDoVerb}
+                          onScheduleMeeting={onScheduleMeeting}
+                          menuLabel="Other"
+                        />
+                      ) : null}
+                    </div>
                   </div>
                 ) : (
                   <AttentionActionButtons
@@ -317,7 +319,7 @@ export function AttentionQueueTable({
                 </p>
               </WorkspaceTableBodyCell>
               <WorkspaceTableBodyCell>
-                <p className="truncate text-[13px] font-medium text-carbon-blue">
+                <p className="text-[13px] font-medium leading-snug text-carbon-blue">
                   {sentenceCaseAction(item.suggestedAiAction)}
                 </p>
               </WorkspaceTableBodyCell>
@@ -327,8 +329,8 @@ export function AttentionQueueTable({
               <WorkspaceTableBodyCell
                 className={
                   item.ownerLabel
-                    ? "truncate text-carbon-blue"
-                    : "truncate text-carbon-blue/65"
+                    ? "whitespace-normal text-carbon-blue"
+                    : "whitespace-normal text-carbon-blue/65"
                 }
               >
                 {item.ownerLabel ?? "Unassigned"}

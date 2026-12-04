@@ -4,7 +4,7 @@ import { formatDate, formatShortDate, formatTime } from "@/lib/regional-format-p
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Plus, Search, Video, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Plus, RefreshCw, Search, Video, X } from "lucide-react";
 import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
 import { COMPANY_SECTOR_PRESETS } from "@/lib/company-sectors";
 import { FilterTransparencyBar } from "@/components/ui/filter-transparency-bar";
@@ -90,6 +90,11 @@ export function ActivityCalendar({
   );
   const [activities, setActivities] = useState<CalendarActivity[]>([]);
   const [outlookEvents, setOutlookEvents] = useState<CalendarActivity[]>([]);
+  const [outlookNotice, setOutlookNotice] = useState<{
+    message: string;
+    canReconnect: boolean;
+  } | null>(null);
+  const [saveOutlookError, setSaveOutlookError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [savingOutlookId, setSavingOutlookId] = useState<string | null>(null);
@@ -165,13 +170,43 @@ export function ActivityCalendar({
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { events?: UntrackedOutlookCalendarEvent[] } | null) => {
-        if (!payload?.events) {
+      .then((payload: {
+        events?: UntrackedOutlookCalendarEvent[];
+        connected?: boolean;
+        errorCode?: string;
+      } | null) => {
+        const outlookEvents = Array.isArray(payload?.events) ? payload.events : null;
+        if (!payload || outlookEvents === null || payload.connected === false) {
           setOutlookEvents([]);
+          setOutlookNotice(
+            payload?.connected === false
+              ? payload.errorCode === "ENCRYPTION_SECRET_MISSING"
+                ? {
+                    message:
+                      "Outlook and Teams are not synced. This server is missing TOKEN_ENCRYPTION_SECRET, so it cannot read the Microsoft connection. Add the same secret as production and restart. Do not reconnect Microsoft until that secret is in place.",
+                    canReconnect: false,
+                  }
+                : payload.errorCode === "DECRYPT_FAILED"
+                  ? {
+                      message:
+                        "Outlook and Teams are not synced. The saved Microsoft connection was encrypted with a different secret. Reconnect Microsoft 365 to sync your calendar.",
+                      canReconnect: true,
+                    }
+                  : {
+                      message:
+                        "Outlook and Teams are not synced. Connect Microsoft 365 to show and link your Outlook and Teams meetings.",
+                      canReconnect: true,
+                    }
+              : {
+                  message: "Outlook meetings could not be loaded.",
+                  canReconnect: false,
+                },
+          );
           return;
         }
+        setOutlookNotice(null);
         setOutlookEvents(
-          payload.events.map((ev) => ({
+          outlookEvents.map((ev) => ({
             id: `outlook:${ev.id}`,
             title: ev.subject,
             type: ev.isTeams ? "TEAMS_MEETING" : "MEETING",
@@ -197,7 +232,11 @@ export function ActivityCalendar({
         );
       })
       .catch(() => {
-        /* Outlook calendar overlay is optional */
+        setOutlookEvents([]);
+        setOutlookNotice({
+          message: "Outlook meetings could not be loaded.",
+          canReconnect: false,
+        });
       });
 
     return () => {
@@ -226,7 +265,7 @@ export function ActivityCalendar({
     }
     return Array.from(map.entries())
       .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+      .sort((a, b) => a.label.localeCompare(b.label, "en"));
   }, [activities, companies]);
 
   const matchesFilters = useCallback(
@@ -370,6 +409,7 @@ export function ActivityCalendar({
   const saveOutlookEvent = useCallback(async (activity: CalendarActivity) => {
     if (!activity.outlookEventId) return;
     setSavingOutlookId(activity.outlookEventId);
+    setSaveOutlookError(null);
     try {
       const res = await fetch("/api/calendar/links", {
         method: "POST",
@@ -379,11 +419,20 @@ export function ActivityCalendar({
           companyIds: activity.companyId ? [activity.companyId] : undefined,
         }),
       });
-      if (!res.ok) throw new Error("Link failed");
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+      } | null;
+      if (!res.ok || data?.ok === false) {
+        setSaveOutlookError(data?.message || "Could not link this Outlook meeting to SmartCRM.");
+        return;
+      }
       setOutlookEvents((curr) => curr.filter((item) => item.id !== activity.id));
       setSelectedId(null);
       setReloadTick((v) => v + 1);
       router.refresh();
+    } catch {
+      setSaveOutlookError("Network error while linking this Outlook meeting.");
     } finally {
       setSavingOutlookId(null);
     }
@@ -474,6 +523,15 @@ export function ActivityCalendar({
               aria-label="Next"
             >
               <ChevronRight className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setReloadTick((v) => v + 1)}
+              className="inline-flex items-center gap-1.5 border border-border bg-white px-2.5 py-1.5 text-xs text-foreground hover:bg-muted"
+              title="Refresh SmartCRM and Outlook calendar"
+            >
+              <RefreshCw className={cn("size-3.5", status === "loading" && "animate-spin")} />
+              Sync Outlook
             </button>
             <p className="px-2 text-sm font-medium text-foreground">{periodLabel(view, anchor)}</p>
           </div>
@@ -596,6 +654,28 @@ export function ActivityCalendar({
         className="border border-border"
       />
 
+      {outlookNotice ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border border-upcycle-orange/30 bg-upcycle-orange/[0.06] px-3 py-2 text-[13px] leading-snug text-carbon-blue"
+          role="status"
+        >
+          <p>{outlookNotice.message}</p>
+          {outlookNotice.canReconnect ? (
+            <button
+              type="button"
+              onClick={() =>
+                window.location.assign(
+                  "/api/auth/m365/login?prompt=consent&returnTo=%2Factivities%3Fmode%3Dcalendar",
+                )
+              }
+              className="inline-flex shrink-0 items-center border border-upcycle-orange bg-upcycle-orange px-3 py-1 text-xs font-semibold text-white hover:bg-upcycle-orange/90"
+            >
+              Reconnect Microsoft 365
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       <section aria-label="All-day and to-do">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           All-day / to-do
@@ -671,7 +751,11 @@ export function ActivityCalendar({
             pendingIds.includes(selected.id) ||
             Boolean(selected.outlookEventId && savingOutlookId === selected.outlookEventId)
           }
-          onClose={() => setSelectedId(null)}
+          saveError={saveOutlookError}
+          onClose={() => {
+            setSelectedId(null);
+            setSaveOutlookError(null);
+          }}
           onComplete={() => void complete(selected)}
           onSaveOutlook={() => void saveOutlookEvent(selected)}
         />
@@ -1043,12 +1127,14 @@ function EventButton({
 function ActivityDetail({
   activity,
   pending,
+  saveError,
   onClose,
   onComplete,
   onSaveOutlook,
 }: {
   activity: CalendarActivity;
   pending: boolean;
+  saveError: string | null;
   onClose: () => void;
   onComplete: () => void;
   onSaveOutlook: () => void;
@@ -1183,15 +1269,22 @@ function ActivityDetail({
           </a>
         ) : null}
         {activity.outlookOnly ? (
-          <button
-            type="button"
-            disabled={pending}
-            onClick={onSaveOutlook}
-            className="inline-flex w-full items-center justify-center gap-1.5 bg-upcycle-orange px-3 py-2 text-xs font-semibold text-white hover:bg-upcycle-orange/90 disabled:opacity-50"
-          >
-            <Download className="size-3.5" strokeWidth={2} />
-            {pending ? "Linking…" : "Link to SmartCRM"}
-          </button>
+          <>
+            {saveError ? (
+              <p className="border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-900">
+                {saveError}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              disabled={pending}
+              onClick={onSaveOutlook}
+              className="inline-flex w-full items-center justify-center gap-1.5 bg-upcycle-orange px-3 py-2 text-xs font-semibold text-white hover:bg-upcycle-orange/90 disabled:opacity-50"
+            >
+              <Download className="size-3.5" strokeWidth={2} />
+              {pending ? "Linking…" : "Link to SmartCRM"}
+            </button>
+          </>
         ) : (
           <div className="flex gap-2">
             <Link

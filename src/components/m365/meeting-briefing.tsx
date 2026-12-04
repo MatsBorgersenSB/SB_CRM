@@ -101,7 +101,19 @@ export function MeetingBriefing({
 
   const primaryRisk = payload.topRisks[0] ?? null;
   const moreRisks = payload.topRisks.slice(1);
-  const primaryOpp = payload.openOpportunities[0] ?? null;
+  const openOpportunities = useMemo(() => {
+    const seen = new Set<string>();
+    return payload.openOpportunities.filter((opp) => {
+      const key = `${opp.label}|${opp.stage}|${opp.valueLabel}`.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [payload.openOpportunities]);
+  const primaryOpp = openOpportunities[0] ?? null;
+  const secondaryLinkClass = isAppointment
+    ? "text-[13px] font-medium text-carbon-blue hover:text-upcycle-orange"
+    : TEXT_LINK;
   const canPrepareReply = !isAppointment && Boolean(payload.counterpartyEmail?.trim());
 
   const replyDraft = useMemo(
@@ -241,25 +253,33 @@ export function MeetingBriefing({
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1">
+            <div
+              className={
+                isAppointment
+                  ? "flex flex-col items-start gap-1.5 pt-1"
+                  : "flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1"
+              }
+            >
               {primaryOpp ? (
                 <SmartCrmLink
                   href={primaryOpp.href}
                   label={`Open ${primaryOpp.label}`}
                   outlookHost={outlookHost}
+                  className={secondaryLinkClass}
                 />
               ) : null}
               <SmartCrmLink
                 href={payload.deepLink}
                 label="Open account"
                 outlookHost={outlookHost}
+                className={secondaryLinkClass}
               />
               {payload.nextBestAction.plannerEligible ? (
                 <ExecuteInPlannerButton
                   title={payload.nextBestAction.action}
                   body={payload.nextBestAction.impact.join(" · ")}
                   openUrl={payload.deepLink}
-                  className={TEXT_LINK}
+                  className={secondaryLinkClass}
                 />
               ) : null}
             </div>
@@ -283,9 +303,9 @@ export function MeetingBriefing({
 
         <section aria-label="Open Opportunities">
           <BlockLabel>Open opportunities</BlockLabel>
-          {payload.openOpportunities.length > 0 ? (
+          {openOpportunities.length > 0 ? (
             <ul className="mt-2 space-y-2">
-              {payload.openOpportunities.map((opp) => (
+              {openOpportunities.map((opp) => (
                 <li key={opp.id} className="border border-carbon-blue/10 px-3 py-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <SmartCrmLink

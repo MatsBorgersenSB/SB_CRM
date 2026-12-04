@@ -24,6 +24,7 @@ export function OutlookMeetingBriefingPane() {
   });
 
   const [appointment, setAppointment] = useState<OutlookAppointmentContext | null>(null);
+  const [contextTick, setContextTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -46,7 +47,7 @@ export function OutlookMeetingBriefingPane() {
       active = false;
       unsubscribe?.();
     };
-  }, []);
+  }, [contextTick]);
 
   const isAppointment = Boolean(appointment?.isAppointment);
 
@@ -72,6 +73,7 @@ export function OutlookMeetingBriefingPane() {
           eventId={appointment?.eventId ?? null}
           outlookHost={appointment?.outlookHost}
           isUnsavedDraft={appointment?.isUnsavedDraft}
+          onRetryContext={() => setContextTick((v) => v + 1)}
         />
         <div className="min-h-0 flex-1 overflow-y-auto">
           {state.status === "loading" ? (

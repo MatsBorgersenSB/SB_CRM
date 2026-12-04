@@ -1,6 +1,6 @@
 import { outlookComposeHref } from "@/lib/compose-actions";
 import { getPrisma } from "@/lib/prisma";
-import { decryptToken, encryptToken } from "@/lib/encryption";
+import { decryptToken, encryptToken, usesDevEncryptionFallback } from "@/lib/encryption";
 import {
   getAzureAdClientId,
   getAzureAdClientSecret,
@@ -655,6 +655,16 @@ export async function upsertM365ExternalIntegration(input: {
     },
   });
 
+  if (existing?.accessToken && usesDevEncryptionFallback()) {
+    try {
+      decryptToken(existing.accessToken);
+    } catch {
+      throw new Error(
+        "TOKEN_ENCRYPTION_SECRET is missing on this server. The existing Microsoft connection was left unchanged so production can still read it.",
+      );
+    }
+  }
+
   const encryptedAccess = encryptToken(input.tokens.accessToken);
   const encryptedRefresh = input.tokens.refreshToken
     ? encryptToken(input.tokens.refreshToken)
@@ -725,7 +735,12 @@ export type StrictM365TokenResult =
     }
   | {
       ok: false;
-      code: "MISSING_SESSION_OID" | "NOT_CONNECTED" | "DECRYPT_FAILED" | "REFRESH_FAILED";
+      code:
+        | "MISSING_SESSION_OID"
+        | "NOT_CONNECTED"
+        | "DECRYPT_FAILED"
+        | "ENCRYPTION_SECRET_MISSING"
+        | "REFRESH_FAILED";
     };
 
 /**
@@ -848,7 +863,13 @@ export async function getStrictM365AccessToken(
 
   return {
     ok: false,
-    code: sawRefreshFailure ? "REFRESH_FAILED" : sawDecryptFailure ? "DECRYPT_FAILED" : "NOT_CONNECTED",
+    code: sawRefreshFailure
+      ? "REFRESH_FAILED"
+      : sawDecryptFailure
+        ? usesDevEncryptionFallback()
+          ? "ENCRYPTION_SECRET_MISSING"
+          : "DECRYPT_FAILED"
+        : "NOT_CONNECTED",
   };
 }
 
