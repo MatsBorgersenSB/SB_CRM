@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getPrisma } from "@/lib/prisma";
-import { getGraphAccessToken } from "@/lib/m365/get-graph-access-token";
+import { withSharePointGraphToken } from "@/lib/m365/get-graph-access-token";
 import {
   applySmartDocFieldsToDriveItem,
   createSharePointFolderUploadSession,
@@ -105,16 +105,12 @@ export function filedSharePointFromJson(
 }
 
 type GraphUploadTarget = {
-  accessToken: string;
   siteId: string;
   folderId: string;
   folderPath?: string;
 };
 
-async function requireGraphUploadTarget(): Promise<{
-  accessToken: string;
-  siteId: string;
-}> {
+function requireGraphSiteId(): string {
   if (!isGraphTransport()) {
     throw new Error("GRAPH_UNAVAILABLE");
   }
@@ -122,14 +118,14 @@ async function requireGraphUploadTarget(): Promise<{
   if (!siteId) {
     throw new Error("GRAPH_UNAVAILABLE");
   }
-  const accessToken = await getGraphAccessToken();
-  return { accessToken, siteId };
+  return siteId;
 }
 
 async function resolveOpportunityGraphFolder(
   dealId: string,
+  accessToken: string,
+  siteId: string,
 ): Promise<GraphUploadTarget> {
-  const { accessToken, siteId } = await requireGraphUploadTarget();
   const pipeline = await resolvePipelineForSmartDocs(dealId);
   if (!pipeline) {
     throw new Error(`Pipeline not found: ${dealId}`);
@@ -163,13 +159,14 @@ async function resolveOpportunityGraphFolder(
     folderPath = folder.path;
   }
 
-  return { accessToken, siteId, folderId, folderPath };
+  return { siteId, folderId, folderPath };
 }
 
 async function resolveCompanyGraphFolder(
   companyId: string,
+  accessToken: string,
+  siteId: string,
 ): Promise<GraphUploadTarget> {
-  const { accessToken, siteId } = await requireGraphUploadTarget();
   const company = await resolveCompanyForSmartDocs(companyId);
   if (!company) {
     throw new Error(`Company not found: ${companyId}`);
@@ -180,7 +177,6 @@ async function resolveCompanyGraphFolder(
     company.Title,
   );
   return {
-    accessToken,
     siteId,
     folderId: folder.folderId,
     folderPath: folder.path,
@@ -189,8 +185,9 @@ async function resolveCompanyGraphFolder(
 
 async function resolveProjectGraphFolder(
   projectId: string,
+  accessToken: string,
+  siteId: string,
 ): Promise<GraphUploadTarget> {
-  const { accessToken, siteId } = await requireGraphUploadTarget();
   const project = await readProjectById(projectId);
   if (!project) {
     throw new Error(`Project not found: ${projectId}`);
@@ -198,7 +195,6 @@ async function resolveProjectGraphFolder(
 
   if (project.sharepointFolderId?.trim()) {
     return {
-      accessToken,
       siteId,
       folderId: project.sharepointFolderId.trim(),
       folderPath:
@@ -221,7 +217,6 @@ async function resolveProjectGraphFolder(
     companyName,
   );
   return {
-    accessToken,
     siteId,
     folderId: folder.folderId,
     folderPath: folder.path,
@@ -236,21 +231,25 @@ export async function beginSmartDocSharePointUpload(input: {
   scope: SmartDocUploadScope;
   fileName: string;
 }): Promise<SharePointUploadSession & { folderPath?: string }> {
-  const target =
-    input.scope.kind === "opportunity"
-      ? await resolveOpportunityGraphFolder(input.scope.dealId)
-      : input.scope.kind === "company"
-        ? await resolveCompanyGraphFolder(input.scope.companyId)
-        : await resolveProjectGraphFolder(input.scope.projectId);
+  const siteId = requireGraphSiteId();
 
-  const session = await createSharePointFolderUploadSession({
-    accessToken: target.accessToken,
-    siteId: target.siteId,
-    folderId: target.folderId,
-    fileName: input.fileName,
+  return withSharePointGraphToken(async (accessToken) => {
+    const target =
+      input.scope.kind === "opportunity"
+        ? await resolveOpportunityGraphFolder(input.scope.dealId, accessToken, siteId)
+        : input.scope.kind === "company"
+          ? await resolveCompanyGraphFolder(input.scope.companyId, accessToken, siteId)
+          : await resolveProjectGraphFolder(input.scope.projectId, accessToken, siteId);
+
+    const session = await createSharePointFolderUploadSession({
+      accessToken,
+      siteId: target.siteId,
+      folderId: target.folderId,
+      fileName: input.fileName,
+    });
+
+    return { ...session, folderPath: target.folderPath };
   });
-
-  return { ...session, folderPath: target.folderPath };
 }
 
 async function stampSharePointSmartDocFields(input: {
@@ -264,15 +263,16 @@ async function stampSharePointSmartDocFields(input: {
     return;
   }
   try {
-    const accessToken = await getGraphAccessToken();
-    await applySmartDocFieldsToDriveItem({
-      accessToken,
-      siteId,
-      itemId: input.itemId,
-      fields: {
-        DocCategory: input.DocCategory,
-        DocType: input.DocType,
-      },
+    await withSharePointGraphToken(async (accessToken) => {
+      await applySmartDocFieldsToDriveItem({
+        accessToken,
+        siteId,
+        itemId: input.itemId,
+        fields: {
+          DocCategory: input.DocCategory,
+          DocType: input.DocType,
+        },
+      });
     });
   } catch (error) {
     console.warn(
@@ -344,18 +344,20 @@ export async function importOpportunitySmartDoc(input: {
     const siteId = process.env.SHAREPOINT_SITE_ID?.trim();
     if (siteId) {
       try {
-        const target = await resolveOpportunityGraphFolder(pipeline.id);
-        const uploaded = await uploadFileToSharePointFolder({
-          accessToken: target.accessToken,
-          siteId: target.siteId,
-          folderId: target.folderId,
-          fileName,
-          contentType: input.file.mimeType || "application/octet-stream",
-          bytes: input.file.bytes,
-          fields: {
-            DocCategory: libraryRecord.DocCategory,
-            DocType: libraryRecord.DocType,
-          },
+        const uploaded = await withSharePointGraphToken(async (accessToken) => {
+          const target = await resolveOpportunityGraphFolder(pipeline.id, accessToken, siteId);
+          return uploadFileToSharePointFolder({
+            accessToken,
+            siteId: target.siteId,
+            folderId: target.folderId,
+            fileName,
+            contentType: input.file!.mimeType || "application/octet-stream",
+            bytes: input.file!.bytes,
+            fields: {
+              DocCategory: libraryRecord.DocCategory,
+              DocType: libraryRecord.DocType,
+            },
+          });
         });
 
         sharepointItemId = uploaded.itemId;
@@ -548,25 +550,28 @@ export async function importCompanySmartDoc(input: {
     const siteId = process.env.SHAREPOINT_SITE_ID?.trim();
     if (siteId) {
       try {
-        const target = await resolveCompanyGraphFolder(company.CompanyID);
-        const uploaded = await uploadFileToSharePointFolder({
-          accessToken: target.accessToken,
-          siteId: target.siteId,
-          folderId: target.folderId,
-          fileName,
-          contentType: input.file.mimeType || "application/octet-stream",
-          bytes: input.file.bytes,
-          fields: {
-            DocCategory: libraryRecord.DocCategory,
-            DocType: libraryRecord.DocType,
-          },
+        const { uploaded, folderPath } = await withSharePointGraphToken(async (accessToken) => {
+          const target = await resolveCompanyGraphFolder(company.CompanyID, accessToken, siteId);
+          const item = await uploadFileToSharePointFolder({
+            accessToken,
+            siteId: target.siteId,
+            folderId: target.folderId,
+            fileName,
+            contentType: input.file!.mimeType || "application/octet-stream",
+            bytes: input.file!.bytes,
+            fields: {
+              DocCategory: libraryRecord.DocCategory,
+              DocType: libraryRecord.DocType,
+            },
+          });
+          return { uploaded: item, folderPath: target.folderPath };
         });
         sharepointItemId = uploaded.itemId;
         sharepointWebUrl = uploaded.webUrl;
         contentBase64 = null;
 
         libraryRecord = await updateSmartDocLibraryRecord(libraryRecord.SmartDocID, {
-          SharePointFolderPath: target.folderPath,
+          SharePointFolderPath: folderPath,
           SharePointWebUrl: sharepointWebUrl,
         });
       } catch (error) {
@@ -687,25 +692,28 @@ export async function importProjectSmartDoc(input: {
     const siteId = process.env.SHAREPOINT_SITE_ID?.trim();
     if (siteId) {
       try {
-        const target = await resolveProjectGraphFolder(project.id);
-        const uploaded = await uploadFileToSharePointFolder({
-          accessToken: target.accessToken,
-          siteId: target.siteId,
-          folderId: target.folderId,
-          fileName,
-          contentType: input.file.mimeType || "application/octet-stream",
-          bytes: input.file.bytes,
-          fields: {
-            DocCategory: libraryRecord.DocCategory,
-            DocType: libraryRecord.DocType,
-          },
+        const { uploaded, folderPath } = await withSharePointGraphToken(async (accessToken) => {
+          const target = await resolveProjectGraphFolder(project.id, accessToken, siteId);
+          const item = await uploadFileToSharePointFolder({
+            accessToken,
+            siteId: target.siteId,
+            folderId: target.folderId,
+            fileName,
+            contentType: input.file!.mimeType || "application/octet-stream",
+            bytes: input.file!.bytes,
+            fields: {
+              DocCategory: libraryRecord.DocCategory,
+              DocType: libraryRecord.DocType,
+            },
+          });
+          return { uploaded: item, folderPath: target.folderPath };
         });
         sharepointItemId = uploaded.itemId;
         sharepointWebUrl = uploaded.webUrl;
         contentBase64 = null;
 
         libraryRecord = await updateSmartDocLibraryRecord(libraryRecord.SmartDocID, {
-          SharePointFolderPath: target.folderPath,
+          SharePointFolderPath: folderPath,
           SharePointWebUrl: sharepointWebUrl,
         });
       } catch (error) {

@@ -20,7 +20,12 @@ export type {
   ProjectSharePointFolder,
   SmartDocSharePointFields,
 } from "./graph-client";
-export { getGraphAccessToken, GraphAccessTokenError } from "./get-graph-access-token";
+export {
+  getGraphAccessToken,
+  GraphAccessTokenError,
+  isGraphAccessDeniedError,
+  withSharePointGraphToken,
+} from "./get-graph-access-token";
 export {
   scheduleOpportunitySharePointFolderProvision,
   provisionOpportunitySharePointFolder,

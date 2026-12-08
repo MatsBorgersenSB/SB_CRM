@@ -139,7 +139,7 @@ function clientSecret(): string {
 
 export function buildM365AuthorizationUrl(
   state: string,
-  options?: { prompt?: "consent" },
+  options?: { prompt?: "consent"; loginHint?: string | null },
 ): string {
   const params = new URLSearchParams({
     client_id: clientId(),
@@ -150,6 +150,7 @@ export function buildM365AuthorizationUrl(
     state,
   });
   if (options?.prompt) params.set("prompt", options.prompt);
+  if (options?.loginHint?.trim()) params.set("login_hint", options.loginHint.trim());
   return `https://login.microsoftonline.com/${encodeURIComponent(tenantId())}/oauth2/v2.0/authorize?${params.toString()}`;
 }
 
@@ -1086,6 +1087,137 @@ export async function getActiveM365AccessToken(
   }
 
   return unknownScopeCandidate;
+}
+
+export type ActiveM365AccessTokenCandidate = {
+  accessToken: string;
+  integrationId: string;
+  userObjectId: string | null;
+  grantedScopes: string | null;
+  isPreferredUser: boolean;
+};
+
+/**
+ * Resolve ALL usable active M365 access tokens, ordered so `preferredUserObjectId`
+ * comes first and scope-matched integrations precede unknown-scope fallbacks.
+ * Used by shared SharePoint operations so a 403 on one user's token (e.g. a
+ * non-member/test account) can transparently fall through to an authorized colleague's token.
+ */
+export async function getAllActiveM365AccessTokens(options?: {
+  preferredUserObjectId?: string;
+  requiredAnyScopes?: string[];
+}): Promise<ActiveM365AccessTokenCandidate[]> {
+  const prisma = getPrisma();
+  const integrations = await prisma.externalIntegration.findMany({
+    where: {
+      provider: "m365_graph",
+      status: "active",
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 20,
+  });
+
+  const preferredOid = options?.preferredUserObjectId?.trim() || null;
+  const ordered = preferredOid
+    ? [
+        ...integrations.filter((i) => i.userObjectId === preferredOid),
+        ...integrations.filter((i) => i.userObjectId !== preferredOid),
+      ]
+    : integrations;
+
+  const requiredAny = options?.requiredAnyScopes?.filter((s) => s.trim().length > 0) ?? [];
+  const matchesRequiredScope = (scopes: string | null): "yes" | "no" | "unknown" => {
+    if (requiredAny.length === 0) return "yes";
+    if (!scopes) return "unknown";
+    return requiredAny.some((req) => hasM365Scope(scopes, req)) ? "yes" : "no";
+  };
+
+  const matched: ActiveM365AccessTokenCandidate[] = [];
+  const unknown: ActiveM365AccessTokenCandidate[] = [];
+
+  for (const integration of ordered) {
+    if (!integration.accessToken) continue;
+
+    let accessToken: string;
+    try {
+      accessToken = decryptToken(integration.accessToken);
+    } catch {
+      console.warn(
+        JSON.stringify({
+          event: "m365_token_outcome",
+          outcome: "decrypt_failed",
+          integrationId: integration.id,
+          userAzureOid: integration.userObjectId ?? null,
+        }),
+      );
+      continue;
+    }
+
+    const expiresSoon =
+      integration.tokenExpiresAt != null &&
+      integration.tokenExpiresAt.getTime() < Date.now() + 60_000;
+
+    let finalToken = accessToken;
+    let resolvedScopes = integration.grantedScopes ?? extractScopesFromJwt(accessToken);
+
+    if (expiresSoon) {
+      if (!integration.refreshToken) {
+        await prisma.externalIntegration.update({
+          where: { id: integration.id },
+          data: { status: "error" },
+        });
+        continue;
+      }
+
+      try {
+        const refreshToken = decryptToken(integration.refreshToken);
+        const refreshed = await refreshM365AccessToken(refreshToken, integration.grantedScopes);
+        resolvedScopes =
+          refreshed.scope ?? extractScopesFromJwt(refreshed.accessToken) ?? integration.grantedScopes;
+        await prisma.externalIntegration.update({
+          where: { id: integration.id },
+          data: {
+            accessToken: encryptToken(refreshed.accessToken),
+            refreshToken: refreshed.refreshToken
+              ? encryptToken(refreshed.refreshToken)
+              : integration.refreshToken,
+            tokenExpiresAt: refreshed.expiresAt,
+            grantedScopes: resolvedScopes,
+            status: "active",
+          },
+        });
+        finalToken = refreshed.accessToken;
+      } catch (error) {
+        console.warn(
+          JSON.stringify({
+            event: "m365_token_outcome",
+            outcome: "refresh_failed",
+            integrationId: integration.id,
+            userAzureOid: integration.userObjectId ?? null,
+            reason: error instanceof Error ? error.message.slice(0, 160) : "unknown",
+          }),
+        );
+        continue;
+      }
+    }
+
+    const candidate: ActiveM365AccessTokenCandidate = {
+      accessToken: finalToken,
+      integrationId: integration.id,
+      userObjectId: integration.userObjectId ?? null,
+      grantedScopes: resolvedScopes,
+      isPreferredUser: Boolean(preferredOid && integration.userObjectId === preferredOid),
+    };
+
+    const scopeMatch = matchesRequiredScope(resolvedScopes);
+    if (scopeMatch === "yes") {
+      matched.push(candidate);
+    } else if (scopeMatch === "unknown") {
+      unknown.push(candidate);
+    }
+  }
+
+  return [...matched, ...unknown];
 }
 
 /** Load a decrypted access token for a specific ExternalIntegration id. */

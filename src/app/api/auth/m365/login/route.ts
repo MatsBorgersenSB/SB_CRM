@@ -31,10 +31,10 @@ export async function GET(request: Request) {
     const reqUrl = new URL(request.url);
     const prompt = reqUrl.searchParams.get("prompt");
     const returnTo = sanitizeReturnTo(reqUrl.searchParams.get("returnTo"));
-    const url = buildM365AuthorizationUrl(
-      state,
-      prompt === "consent" ? { prompt: "consent" } : undefined,
-    );
+    const url = buildM365AuthorizationUrl(state, {
+      ...(prompt === "consent" ? { prompt: "consent" as const } : {}),
+      loginHint: session.user.email ?? undefined,
+    });
     const response = NextResponse.redirect(url);
     const secure =
       process.env.NODE_ENV === "production" || process.env.VERCEL === "1";

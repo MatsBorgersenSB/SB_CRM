@@ -4,7 +4,9 @@ import { encryptToken } from "@/lib/encryption";
 import { verifyStoredM365TokenReadable } from "@/lib/m365-client";
 import {
   GraphAccessTokenError,
+  isGraphAccessDeniedError,
   resolveGraphAccessTokenWithDeps,
+  runWithSharePointTokenCandidates,
 } from "./get-graph-access-token";
 
 describe("resolveGraphAccessTokenWithDeps", () => {
@@ -106,5 +108,80 @@ describe("verifyStoredM365TokenReadable", () => {
       tokenExpiresAt: new Date(Date.now() - 60_000),
     });
     assert.deepEqual(result, { ok: false, reason: "REFRESH_TOKEN_MISSING" });
+  });
+});
+
+describe("runWithSharePointTokenCandidates", () => {
+  it("detects Graph 403 accessDenied errors", () => {
+    assert.equal(
+      isGraphAccessDeniedError(
+        new Error('Graph API error (403): {"error":{"code":"accessDenied","message":"Access denied"}}'),
+      ),
+      true,
+    );
+    assert.equal(isGraphAccessDeniedError(new Error("Graph API error (404): itemNotFound")), false);
+  });
+
+  it("skips a 403 accessDenied candidate (e.g. b-user) and succeeds with the next org token", async () => {
+    const tried: string[] = [];
+    const result = await runWithSharePointTokenCandidates(
+      [
+        { accessToken: "b-user-token", source: "org", integrationId: "b-user" },
+        { accessToken: "authorized-admin-token", source: "org", integrationId: "admin" },
+      ],
+      async (token) => {
+        tried.push(token);
+        if (token === "b-user-token") {
+          throw new Error(
+            'Graph API error (403): {"error":{"code":"accessDenied","message":"Access denied"}}',
+          );
+        }
+        return "uploaded-ok";
+      },
+      { signedInUserHasToken: false },
+    );
+    assert.equal(result, "uploaded-ok");
+    assert.deepEqual(tried, ["b-user-token", "authorized-admin-token"]);
+  });
+
+  it("throws GraphAccessTokenError prompting reconnect when all candidates return 403 and signed-in user has no token", async () => {
+    await assert.rejects(
+      () =>
+        runWithSharePointTokenCandidates(
+          [{ accessToken: "b-user-token", source: "org", integrationId: "b-user" }],
+          async () => {
+            throw new Error(
+              'Graph API error (403): {"error":{"code":"accessDenied","message":"Access denied"}}',
+            );
+          },
+          { signedInUserHasToken: false },
+        ),
+      (error: unknown) => {
+        assert.ok(error instanceof GraphAccessTokenError);
+        assert.equal(error.code, "M365_RECONNECT_REQUIRED");
+        assert.match(error.message, /needs to be reconnected/i);
+        return true;
+      },
+    );
+  });
+
+  it("does not retry other tokens on non-403 errors", async () => {
+    let calls = 0;
+    await assert.rejects(
+      () =>
+        runWithSharePointTokenCandidates(
+          [
+            { accessToken: "tok-1", source: "user", integrationId: "u1" },
+            { accessToken: "tok-2", source: "org", integrationId: "u2" },
+          ],
+          async () => {
+            calls += 1;
+            throw new Error("Graph API error (500): transient failure");
+          },
+          { signedInUserHasToken: true },
+        ),
+      /500/,
+    );
+    assert.equal(calls, 1);
   });
 });
