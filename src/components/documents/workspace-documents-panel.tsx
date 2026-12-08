@@ -66,7 +66,10 @@ import {
   consumeDocumentIntent,
   type DocumentIntent,
 } from "@/lib/create-document-intent";
-import { importSmartDocWithFile } from "@/lib/smartdoc-browser-upload";
+import {
+  importSmartDocWithFile,
+  SmartDocUploadError,
+} from "@/lib/smartdoc-browser-upload";
 import { deleteSmartDocRecord } from "@/lib/sync-smartdoc";
 import {
   documentHrefWithLocation,
@@ -87,6 +90,7 @@ type ImportQueueItem = {
   reason: string;
   status: "ready" | "importing" | "done" | "error";
   error?: string;
+  connectUrl?: string;
   result?: SmartDocLibraryRecord;
 };
 
@@ -665,7 +669,9 @@ export function WorkspaceDocumentsPanel({
 
       setImportQueue((current) =>
         current.map((row) =>
-          row.id === item.id ? { ...row, status: "importing", error: undefined } : row,
+          row.id === item.id
+            ? { ...row, status: "importing", error: undefined, connectUrl: undefined }
+            : row,
         ),
       );
 
@@ -693,9 +699,13 @@ export function WorkspaceDocumentsPanel({
         failureCount += 1;
         const message =
           importError instanceof Error ? importError.message : "Failed to import document";
+        const connectUrl =
+          importError instanceof SmartDocUploadError ? importError.connectUrl : undefined;
         setImportQueue((current) =>
           current.map((row) =>
-            row.id === item.id ? { ...row, status: "error", error: message } : row,
+            row.id === item.id
+              ? { ...row, status: "error", error: message, connectUrl }
+              : row,
           ),
         );
       }
@@ -1273,7 +1283,21 @@ export function WorkspaceDocumentsPanel({
                           </p>
                         ) : null}
                         {item.status === "error" && item.error ? (
-                          <p className="mt-1 text-[12px] text-red-600">{item.error}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-red-600">
+                            <span>{item.error}</span>
+                            {item.connectUrl ? (
+                              <a
+                                href={
+                                  typeof window !== "undefined"
+                                    ? `${item.connectUrl}?returnTo=${encodeURIComponent(window.location.pathname)}`
+                                    : item.connectUrl
+                                }
+                                className="font-semibold text-upcycle-orange underline underline-offset-2 hover:opacity-80"
+                              >
+                                Reconnect Microsoft 365 →
+                              </a>
+                            ) : null}
+                          </div>
                         ) : null}
                         {item.status === "done" && item.result ? (
                           <p className="mt-1 text-[12px] text-emerald-700">

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getPrisma } from "@/lib/prisma";
-import { m365OAuthScopes } from "@/lib/m365-client";
+import { m365OAuthScopes, verifyStoredM365TokenReadable } from "@/lib/m365-client";
 import { getSharePointEnvironment } from "@/services/sharepoint/config/environment";
 
 /**
@@ -30,6 +30,8 @@ export async function GET() {
       id: true,
       status: true,
       userObjectId: true,
+      accessToken: true,
+      refreshToken: true,
       tokenExpiresAt: true,
       lastSyncedAt: true,
       updatedAt: true,
@@ -46,6 +48,8 @@ export async function GET() {
             id: true,
             status: true,
             userObjectId: true,
+            accessToken: true,
+            refreshToken: true,
             tokenExpiresAt: true,
             lastSyncedAt: true,
             updatedAt: true,
@@ -54,10 +58,15 @@ export async function GET() {
       : null;
 
   const active = integration ?? fallback;
+  const tokenCheck = active ? verifyStoredM365TokenReadable(active) : null;
+  const connected = Boolean(active && tokenCheck?.ok);
+  const needsReconnect = Boolean(active && tokenCheck && !tokenCheck.ok);
   const sp = getSharePointEnvironment();
 
   return NextResponse.json({
-    connected: Boolean(active),
+    connected,
+    needsReconnect,
+    reason: tokenCheck && !tokenCheck.ok ? tokenCheck.reason : null,
     integrationId: active?.id ?? null,
     tokenExpiresAt: active?.tokenExpiresAt?.toISOString() ?? null,
     lastSyncedAt: active?.lastSyncedAt?.toISOString() ?? null,

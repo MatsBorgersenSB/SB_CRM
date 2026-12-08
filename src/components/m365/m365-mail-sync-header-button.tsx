@@ -3,14 +3,17 @@
 import { formatTime } from "@/lib/regional-format-preference";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
 type M365Status = {
   connected: boolean;
+  needsReconnect?: boolean;
+  reason?: string | null;
   lastSyncedAt?: string | null;
+  connectUrl?: string;
 };
 
 /**
@@ -18,6 +21,7 @@ type M365Status = {
  */
 export function M365MailSyncHeaderButton({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [status, setStatus] = useState<M365Status | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -69,6 +73,9 @@ export function M365MailSyncHeaderButton({ compact = false }: { compact?: boolea
         result?: { upserted?: number; tombstoned?: number };
       };
       if (!response.ok) {
+        if (response.status === 401) {
+          await reload();
+        }
         throw new Error(body.error ?? "Mail sync failed");
       }
       const upserted = body.result?.upserted ?? 0;
@@ -87,6 +94,22 @@ export function M365MailSyncHeaderButton({ compact = false }: { compact?: boolea
   };
 
   if (!status?.connected) {
+    if (status?.needsReconnect) {
+      const loginHref = `${status.connectUrl ?? "/api/auth/m365/login"}?returnTo=${encodeURIComponent(pathname || "/")}`;
+      return (
+        <a
+          href={loginHref}
+          className={cn(
+            "inline-flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium tracking-tight",
+            "text-upcycle-orange transition-colors hover:bg-upcycle-orange/10",
+          )}
+          title="Your Microsoft 365 session needs to be reconnected"
+        >
+          <RefreshCw className="size-3" strokeWidth={2} aria-hidden />
+          Reconnect M365
+        </a>
+      );
+    }
     return (
       <Link
         href="/m365-preview"

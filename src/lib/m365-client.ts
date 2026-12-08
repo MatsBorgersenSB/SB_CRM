@@ -203,15 +203,47 @@ export async function exchangeM365AuthCode(code: string): Promise<M365TokenSet> 
   return tokenRequest(body);
 }
 
-export async function refreshM365AccessToken(refreshToken: string): Promise<M365TokenSet> {
-  const body = new URLSearchParams({
-    client_id: clientId(),
-    client_secret: clientSecret(),
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-    scope: m365OAuthScopes().join(" "),
-  });
-  return tokenRequest(body);
+export async function refreshM365AccessToken(
+  refreshToken: string,
+  grantedScopes?: string | null,
+): Promise<M365TokenSet> {
+  const tryRefresh = (scope?: string) => {
+    const body = new URLSearchParams({
+      client_id: clientId(),
+      client_secret: clientSecret(),
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+    });
+    if (scope?.trim()) {
+      body.set("scope", scope.trim());
+    }
+    return tokenRequest(body);
+  };
+
+  try {
+    return await tryRefresh(m365OAuthScopes().join(" "));
+  } catch (primaryError) {
+    // If DEFAULT_SCOPES gained new scopes since the user originally consented,
+    // Entra rejects the refresh with AADSTS65001. Retry with already-granted
+    // scopes (and finally without scope) so existing SharePoint & mail tokens
+    // keep refreshing cleanly until the user re-consents.
+    const fallbackScope = grantedScopes?.trim();
+    if (fallbackScope) {
+      try {
+        const scopes = fallbackScope.includes("offline_access")
+          ? fallbackScope
+          : `${fallbackScope} offline_access`;
+        return await tryRefresh(scopes);
+      } catch {
+        // Fall through to scopeless refresh
+      }
+    }
+    try {
+      return await tryRefresh();
+    } catch {
+      throw primaryError;
+    }
+  }
 }
 
 export class GraphApiError extends Error {
@@ -825,7 +857,7 @@ export async function getStrictM365AccessToken(
 
     try {
       const refreshToken = decryptToken(integration.refreshToken);
-      const refreshed = await refreshM365AccessToken(refreshToken);
+      const refreshed = await refreshM365AccessToken(refreshToken, integration.grantedScopes);
       const resolvedScopes =
         refreshed.scope ?? extractScopesFromJwt(refreshed.accessToken) ?? integration.grantedScopes;
       await prisma.externalIntegration.update({
@@ -873,13 +905,68 @@ export async function getStrictM365AccessToken(
   };
 }
 
+export type StoredM365TokenCheck =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "MISSING_TOKEN" | "ENCRYPTION_SECRET_MISSING" | "TOKEN_UNREADABLE" | "REFRESH_TOKEN_MISSING";
+    };
+
 /**
- * Resolve a usable access token for the active M365 integration (refresh if expired).
+ * Non-network integrity check for a persisted ExternalIntegration row.
+ * Verifies the encrypted access token (and refresh token when expired) can be
+ * decrypted with the server's current TOKEN_ENCRYPTION_SECRET.
+ */
+export function verifyStoredM365TokenReadable(integration: {
+  accessToken: string | null;
+  refreshToken: string | null;
+  tokenExpiresAt: Date | null;
+}): StoredM365TokenCheck {
+  if (!integration.accessToken) {
+    return { ok: false, reason: "MISSING_TOKEN" };
+  }
+  try {
+    decryptToken(integration.accessToken);
+  } catch {
+    return {
+      ok: false,
+      reason: usesDevEncryptionFallback()
+        ? "ENCRYPTION_SECRET_MISSING"
+        : "TOKEN_UNREADABLE",
+    };
+  }
+
+  const expiresSoon =
+    integration.tokenExpiresAt != null &&
+    integration.tokenExpiresAt.getTime() < Date.now() + 60_000;
+
+  if (expiresSoon) {
+    if (!integration.refreshToken) {
+      return { ok: false, reason: "REFRESH_TOKEN_MISSING" };
+    }
+    try {
+      decryptToken(integration.refreshToken);
+    } catch {
+      return {
+        ok: false,
+        reason: usesDevEncryptionFallback()
+          ? "ENCRYPTION_SECRET_MISSING"
+          : "TOKEN_UNREADABLE",
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Resolve a usable access token for an active M365 integration (refresh if expired).
  * Decrypts tokens from Prisma before Graph / token endpoint use.
  */
 export async function getActiveM365AccessToken(
   userObjectId?: string,
-): Promise<{ accessToken: string; integrationId: string } | null> {
+  options?: { requiredAnyScopes?: string[] },
+): Promise<{ accessToken: string; integrationId: string; grantedScopes?: string | null } | null> {
   const prisma = getPrisma();
   const integrations = await prisma.externalIntegration.findMany({
     where: {
@@ -888,8 +975,21 @@ export async function getActiveM365AccessToken(
       ...(userObjectId ? { userObjectId } : {}),
     },
     orderBy: { updatedAt: "desc" },
-    take: 5,
+    take: 20,
   });
+
+  const requiredAny = options?.requiredAnyScopes?.filter((s) => s.trim().length > 0) ?? [];
+  const matchesRequiredScope = (scopes: string | null): "yes" | "no" | "unknown" => {
+    if (requiredAny.length === 0) return "yes";
+    if (!scopes) return "unknown";
+    return requiredAny.some((req) => hasM365Scope(scopes, req)) ? "yes" : "no";
+  };
+
+  let unknownScopeCandidate: {
+    accessToken: string;
+    integrationId: string;
+    grantedScopes: string | null;
+  } | null = null;
 
   for (const integration of integrations) {
     if (!integration.accessToken) continue;
@@ -899,6 +999,14 @@ export async function getActiveM365AccessToken(
       accessToken = decryptToken(integration.accessToken);
     } catch {
       // Encrypted with a different environment's TOKEN_ENCRYPTION_SECRET; try next row.
+      console.warn(
+        JSON.stringify({
+          event: "m365_token_outcome",
+          outcome: "decrypt_failed",
+          integrationId: integration.id,
+          userAzureOid: integration.userObjectId ?? null,
+        }),
+      );
       continue;
     }
 
@@ -907,7 +1015,19 @@ export async function getActiveM365AccessToken(
       integration.tokenExpiresAt.getTime() < Date.now() + 60_000;
 
     if (!expiresSoon) {
-      return { accessToken, integrationId: integration.id };
+      const scopes = integration.grantedScopes ?? extractScopesFromJwt(accessToken);
+      const scopeMatch = matchesRequiredScope(scopes);
+      if (scopeMatch === "yes") {
+        return { accessToken, integrationId: integration.id, grantedScopes: scopes };
+      }
+      if (scopeMatch === "unknown" && !unknownScopeCandidate) {
+        unknownScopeCandidate = {
+          accessToken,
+          integrationId: integration.id,
+          grantedScopes: scopes,
+        };
+      }
+      continue;
     }
 
     if (!integration.refreshToken) {
@@ -920,7 +1040,7 @@ export async function getActiveM365AccessToken(
 
     try {
       const refreshToken = decryptToken(integration.refreshToken);
-      const refreshed = await refreshM365AccessToken(refreshToken);
+      const refreshed = await refreshM365AccessToken(refreshToken, integration.grantedScopes);
       const resolvedScopes =
         refreshed.scope ?? extractScopesFromJwt(refreshed.accessToken) ?? integration.grantedScopes;
       await prisma.externalIntegration.update({
@@ -936,13 +1056,36 @@ export async function getActiveM365AccessToken(
         },
       });
 
-      return { accessToken: refreshed.accessToken, integrationId: integration.id };
-    } catch {
+      const scopeMatch = matchesRequiredScope(resolvedScopes);
+      if (scopeMatch === "yes") {
+        return {
+          accessToken: refreshed.accessToken,
+          integrationId: integration.id,
+          grantedScopes: resolvedScopes,
+        };
+      }
+      if (scopeMatch === "unknown" && !unknownScopeCandidate) {
+        unknownScopeCandidate = {
+          accessToken: refreshed.accessToken,
+          integrationId: integration.id,
+          grantedScopes: resolvedScopes,
+        };
+      }
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          event: "m365_token_outcome",
+          outcome: "refresh_failed",
+          integrationId: integration.id,
+          userAzureOid: integration.userObjectId ?? null,
+          reason: error instanceof Error ? error.message.slice(0, 160) : "unknown",
+        }),
+      );
       continue;
     }
   }
 
-  return null;
+  return unknownScopeCandidate;
 }
 
 /** Load a decrypted access token for a specific ExternalIntegration id. */

@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 
 type M365Status = {
   connected: boolean;
+  needsReconnect?: boolean;
+  reason?: string | null;
   integrationId: string | null;
   tokenExpiresAt: string | null;
   lastSyncedAt?: string | null;
@@ -27,42 +29,59 @@ export function M365ConnectPanel() {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
+  const fetchStatus = useCallback(async () => {
+    const response = await fetch("/api/m365/status", { credentials: "include" });
+    if (response.status === 401) {
+      return {
+        status: null as M365Status | null,
+        error: "Sign in to SmartCRM first, then connect Outlook / SharePoint.",
+      };
+    }
+    if (!response.ok) {
+      return {
+        status: null as M365Status | null,
+        error: "Unable to read M365 connection status.",
+      };
+    }
+    return {
+      status: (await response.json()) as M365Status,
+      error: null as string | null,
+    };
+  }, []);
+
   const reload = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/m365/status", { credentials: "include" });
-      if (response.status === 401) {
-        setError("Sign in to SmartCRM first, then connect Outlook / SharePoint.");
-        setStatus(null);
-        setLoading(false);
-        return;
-      }
-      if (!response.ok) {
-        setError("Unable to read M365 connection status.");
-        setStatus(null);
-        setLoading(false);
-        return;
-      }
-      setStatus((await response.json()) as M365Status);
+      const result = await fetchStatus();
+      setStatus(result.status);
+      setError(result.error);
     } catch {
       setError("Unable to read M365 connection status.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchStatus]);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("m365") === "connected" || params.get("m365") === "error") {
-      void reload();
-    }
-  }, [reload]);
+    let active = true;
+    void fetchStatus()
+      .then((result) => {
+        if (!active) return;
+        setStatus(result.status);
+        setError(result.error);
+      })
+      .catch(() => {
+        if (!active) return;
+        setError("Unable to read M365 connection status.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchStatus]);
 
   const syncNow = async () => {
     setSyncing(true);
@@ -107,11 +126,14 @@ export function M365ConnectPanel() {
               ? "Checking connection…"
               : status?.connected
                 ? "Outlook & SharePoint connected"
-                : "Connect Outlook and SharePoint"}
+                : status?.needsReconnect
+                  ? "Microsoft 365 needs reconnection"
+                  : "Connect Outlook and SharePoint"}
           </p>
           <p className="mt-1 max-w-xl text-[12px] leading-relaxed text-carbon-blue/50">
-            SmartCRM keeps identity in SSO. Graph tokens (mail + files) are stored encrypted
-            separately so SharePoint can be the document backend for SmartDocs.
+            {status?.needsReconnect
+              ? "Your saved Microsoft 365 connection could not be read or has expired. Reconnect once to restore Outlook mail sync, calendar, and SharePoint document filing."
+              : "SmartCRM keeps identity in SSO. Graph tokens (mail + files) are stored encrypted separately so SharePoint can be the document backend for SmartDocs."}
           </p>
           {error ? <p className="mt-2 text-[12px] text-red-700/80">{error}</p> : null}
           {syncMessage ? (
@@ -132,10 +154,14 @@ export function M365ConnectPanel() {
         <div className="flex flex-col gap-2">
           {!status?.connected ? (
             <a
-              href="/api/auth/m365/login"
+              href={
+                status?.needsReconnect
+                  ? "/api/auth/m365/login?prompt=consent"
+                  : "/api/auth/m365/login"
+              }
               className="inline-flex items-center justify-center border border-upcycle-orange bg-upcycle-orange px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-white transition-opacity hover:opacity-90"
             >
-              Connect Microsoft 365
+              {status?.needsReconnect ? "Reconnect Microsoft 365" : "Connect Microsoft 365"}
             </a>
           ) : (
             <>
@@ -154,6 +180,12 @@ export function M365ConnectPanel() {
               >
                 Refresh status
               </button>
+              <a
+                href={`${status.connectUrl}?prompt=consent`}
+                className="inline-flex items-center justify-center border border-carbon-blue/15 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/70 hover:text-carbon-blue"
+              >
+                Reconnect Microsoft 365
+              </a>
             </>
           )}
           <a

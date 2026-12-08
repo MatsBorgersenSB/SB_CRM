@@ -18,7 +18,20 @@ type ParseBody = {
   document?: SmartDocLibraryRecord;
   error?: string;
   code?: string;
+  connectUrl?: string;
 };
+
+export class SmartDocUploadError extends Error {
+  readonly code?: string;
+  readonly connectUrl?: string;
+
+  constructor(message: string, options?: { code?: string; connectUrl?: string }) {
+    super(message);
+    this.name = "SmartDocUploadError";
+    this.code = options?.code;
+    this.connectUrl = options?.connectUrl;
+  }
+}
 
 function parseApiBody(raw: string, status: number): ParseBody {
   if (!raw.trim()) {
@@ -218,7 +231,10 @@ export async function importSmartDocWithFile(input: {
 
   if (session.status >= 400 || !("uploadUrl" in (session.parsed as object))) {
     const parsed = session.parsed as ParseBody & { uploadUrl?: string };
-    throw new Error(parsed.error ?? "Could not open a SharePoint upload.");
+    throw new SmartDocUploadError(parsed.error ?? "Could not open a SharePoint upload.", {
+      code: parsed.code,
+      connectUrl: parsed.connectUrl,
+    });
   }
 
   const uploadUrl = (session.parsed as ParseBody & { uploadUrl?: string }).uploadUrl;

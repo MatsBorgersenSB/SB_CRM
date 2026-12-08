@@ -48,6 +48,18 @@ export async function POST() {
 
   try {
     const result = await syncMailDeltaForIntegration(target.id);
+    if (result.status === "skipped") {
+      return NextResponse.json(
+        {
+          error:
+            "Your Microsoft 365 session could not be read or has expired. Reconnect Microsoft 365 to sync mail.",
+          code: "M365_RECONNECT_REQUIRED",
+          connectUrl: "/api/auth/m365/login",
+          result,
+        },
+        { status: 401 },
+      );
+    }
     if (result.status === "error") {
       return NextResponse.json(
         { error: result.error ?? "Mail sync failed", result },

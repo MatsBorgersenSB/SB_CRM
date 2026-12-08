@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveRequestRole } from "@/lib/api-auth";
+import { GraphAccessTokenError } from "@/lib/m365/get-graph-access-token";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import {
   beginSmartDocSharePointUpload,
@@ -53,6 +54,16 @@ export async function POST(request: Request) {
       folderPath: session.folderPath ?? null,
     });
   } catch (error) {
+    if (error instanceof GraphAccessTokenError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          code: error.code,
+          connectUrl: "/api/auth/m365/login",
+        },
+        { status: 401 },
+      );
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (message === "GRAPH_UNAVAILABLE") {
       return NextResponse.json(
