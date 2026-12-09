@@ -1,6 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  WORKSPACE_SECTION_JUMP_EVENT,
+  type WorkspaceSectionJumpDetail,
+} from "@/lib/workspace-section-jump";
 import {
   Bookmark,
   Building2,
@@ -310,6 +314,8 @@ export function WorkspacePanel({
   const sectionIcon = icon ?? HUB_SECTION_ICONS[title];
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [hydrated, setHydrated] = useState(!collapsible);
+  const [arrivalHighlight, setArrivalHighlight] = useState(false);
+  const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!collapsible || !collapseStorageKey) {
@@ -334,6 +340,38 @@ export function WorkspacePanel({
     expandForHash();
     window.addEventListener("hashchange", expandForHash);
     return () => window.removeEventListener("hashchange", expandForHash);
+  }, [collapsible, id, collapseStorageKey]);
+
+  useEffect(() => {
+    if (!id || typeof window === "undefined") return;
+
+    const handleJump = (event: Event) => {
+      const detail = (event as CustomEvent<WorkspaceSectionJumpDetail>).detail;
+      if (!detail || detail.id !== id) return;
+
+      if (collapsible) {
+        setCollapsed(false);
+        if (collapseStorageKey) writeSectionCollapsed(collapseStorageKey, false);
+      }
+
+      setArrivalHighlight(true);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setArrivalHighlight(false);
+        highlightTimerRef.current = null;
+      }, 900);
+    };
+
+    window.addEventListener(WORKSPACE_SECTION_JUMP_EVENT, handleJump);
+    return () => {
+      window.removeEventListener(WORKSPACE_SECTION_JUMP_EVENT, handleJump);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    };
   }, [collapsible, id, collapseStorageKey]);
 
   const toggle = useCallback(() => {
@@ -371,11 +409,19 @@ export function WorkspacePanel({
   return (
     <section
       id={id}
-      className={`dashboard-card flex min-h-0 flex-col ${
+      className={`dashboard-card flex min-h-0 flex-col scroll-mt-4 transition-[box-shadow,border-color] duration-500 sm:scroll-mt-6 ${
         collapsible ? "overflow-hidden" : "overflow-visible"
+      } ${
+        arrivalHighlight
+          ? "ring-1 ring-upcycle-orange/35"
+          : ""
       } ${className}`}
     >
-      <header className={WORKSPACE_PANEL_HEADER_WRAPPER}>
+      <header
+        className={`${WORKSPACE_PANEL_HEADER_WRAPPER} transition-colors duration-500 ${
+          arrivalHighlight ? "!bg-upcycle-orange/[0.06]" : ""
+        }`}
+      >
         {collapsible ? (
           <div className="flex items-center justify-between gap-3">
             <button

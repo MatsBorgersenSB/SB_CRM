@@ -83,6 +83,8 @@ import {
   linkMailConversationToOpportunity,
   type MailOpportunityDraft,
 } from "@/lib/mail-opportunity-draft";
+import type { CompanySectionNavItem } from "@/components/company-360/company-section-nav";
+import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 
 const subscribeNever = () => () => {};
 
@@ -117,6 +119,7 @@ export function Company360LivingWorkspace({
   smartDocs = [],
   documentKnowledge = EMPTY_DOCUMENT_KNOWLEDGE_STATE,
   assignableUsers = [],
+  onNavSectionsChange,
 }: {
   snapshot: Company360Snapshot;
   commercialPackages: CommercialPackage[];
@@ -147,6 +150,7 @@ export function Company360LivingWorkspace({
   smartDocs?: SmartDocLibraryRecord[];
   documentKnowledge?: CompanyDocumentKnowledgeState;
   assignableUsers?: StandardBioUserRecord[];
+  onNavSectionsChange?: (sections: CompanySectionNavItem[]) => void;
 }) {
   const { company, header, pipelines: linkedPipelines } = snapshot;
   const identity = buildCompanyHeroIdentity(company);
@@ -301,12 +305,7 @@ export function Company360LivingWorkspace({
     }
 
     if (section && typeof document !== "undefined") {
-      window.requestAnimationFrame(() => {
-        document.getElementById(section)?.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
-      });
+      jumpToWorkspaceSection(section, { updateHash: false });
     }
   }, [searchParams, routeKey, router]);
 
@@ -429,27 +428,17 @@ export function Company360LivingWorkspace({
   const canLinkOpp = canManageOpportunityStakeholders(role);
   const canLinkProj = canManageProjectStakeholders(role);
 
-  const handleConnectOpportunity = () => {
+  const handleConnectOpportunity = useCallback(() => {
     setOpportunitiesRevealed(true);
     setLinkOpportunityRequestId((value) => value + 1);
-    requestAnimationFrame(() => {
-      document.getElementById("opportunities")?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    });
-  };
+    jumpToWorkspaceSection("opportunities");
+  }, []);
 
-  const handleConnectProject = () => {
+  const handleConnectProject = useCallback(() => {
     setLinkedRevealed(true);
     setLinkProjectRequestId((value) => value + 1);
-    requestAnimationFrame(() => {
-      document.getElementById("projects")?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    });
-  };
+    jumpToWorkspaceSection("projects");
+  }, []);
 
   const handleExecuteRecommendedAction = useCallback(
     (actionLabel: string) => {
@@ -467,17 +456,17 @@ export function Company360LivingWorkspace({
         return;
       }
       if (lower.includes("document")) {
-        document.getElementById("documents")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        jumpToWorkspaceSection("documents");
         return;
       }
       if (lower.includes("write") || lower.includes("mail") || lower.includes("call") || lower.includes("follow")) {
-        document.getElementById("outlook")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        jumpToWorkspaceSection("outlook");
         return;
       }
       const targetId = visibleAttentionItems.length > 0 ? "attention" : "contacts";
-      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      jumpToWorkspaceSection(targetId);
     },
-    [handleNewContact, visibleAttentionItems.length],
+    [handleNewContact, handleConnectOpportunity, visibleAttentionItems.length],
   );
 
   // Opportunities stay on the page when any are linked, for every sell-to company,
@@ -487,6 +476,67 @@ export function Company360LivingWorkspace({
   const showOpportunitiesPanel = !opportunitiesEmpty || sellTo || opportunitiesRevealed;
   const showProjectsPanel = !projectsEmpty || linkedRevealed;
   const showFoldedLine = !linkedRevealed && projectsEmpty;
+  const isCompetitorCompany = companyHasType(company, "Competitor");
+
+  const navSections = useMemo<CompanySectionNavItem[]>(() => {
+    const items: CompanySectionNavItem[] = [
+      { id: "activities", label: "Tasks", shortcut: "T" },
+      { id: "contacts", label: "People", count: company.contacts.length, shortcut: "P" },
+      { id: "outlook", label: "Outlook", shortcut: "O" },
+    ];
+    if (showOpportunitiesPanel) {
+      items.push({
+        id: "opportunities",
+        label: "Opportunities",
+        count: linkedPipelines.length,
+        shortcut: "U",
+      });
+    }
+    if (showProjectsPanel) {
+      items.push({
+        id: "projects",
+        label: "Projects",
+        count: linkedProjects.length,
+        shortcut: "R",
+      });
+    }
+    if (visibleAttentionItems.length > 0) {
+      items.push({
+        id: "attention",
+        label: "Attention",
+        count: visibleAttentionItems.length,
+        dot: true,
+        shortcut: "A",
+      });
+    }
+    items.push({
+      id: "documents",
+      label: "Documents",
+      count: documentCount,
+      shortcut: "D",
+    });
+    items.push({
+      id: "findings",
+      label: isCompetitorCompany ? "Competitor" : "Findings",
+      count: findings.length,
+      shortcut: "F",
+    });
+    return items;
+  }, [
+    company.contacts.length,
+    showOpportunitiesPanel,
+    linkedPipelines.length,
+    showProjectsPanel,
+    linkedProjects.length,
+    visibleAttentionItems.length,
+    documentCount,
+    isCompetitorCompany,
+    findings.length,
+  ]);
+
+  useEffect(() => {
+    onNavSectionsChange?.(navSections);
+  }, [navSections, onNavSectionsChange]);
 
   return (
     <WorkspaceStack>

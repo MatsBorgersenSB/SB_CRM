@@ -5,9 +5,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { Company360LivingWorkspace } from "@/components/company-360/company-360-living-workspace";
+import {
+  CompanySectionNav,
+  type CompanySectionNavItem,
+} from "@/components/company-360/company-section-nav";
+import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { WorkspaceMain } from "@/components/ui/workspace-main";
 import { useAuth } from "@/context/auth-context";
+import { useWhenChanged } from "@/hooks/use-when-changed";
 import type { Company360Snapshot } from "@/lib/company-360-data";
 import { buildCompany360Snapshot, fallbackCompany360Snapshot } from "@/lib/company-360-data";
 import {
@@ -28,7 +34,6 @@ import type { CommercialPackage } from "@/types/commercial-package";
 import type { InventoryDb } from "@/lib/inventory-data";
 import type { PipelineRow } from "@/types/pipeline";
 import type { Project } from "@/types/project";
-import { CompanyDuplicateHintBanner } from "@/components/company-360/company-duplicate-hint-banner";
 import type { CompanyDuplicateHint } from "@/lib/duplicate-management";
 import { buildCompanyAttentionItems } from "@/lib/smart-attention-engine";
 import type { CompanyCorrespondenceEvidence } from "@/lib/company-correspondence";
@@ -75,22 +80,12 @@ export function Company360Shell({
   const [company, setCompany] = useState(initialCompany);
   const [pipelineRows, setPipelineRows] = useState(pipelines);
   const [projectRows, setProjectRows] = useState(projects);
+  const [navSections, setNavSections] = useState<CompanySectionNavItem[]>([]);
 
-  useEffect(() => {
-    setPipelineRows(pipelines);
-  }, [pipelines]);
-
-  useEffect(() => {
-    setProjectRows(projects);
-  }, [projects]);
-
-  useEffect(() => {
-    setCompanyRows(companies);
-  }, [companies]);
-
-  useEffect(() => {
-    setCompany(initialCompany);
-  }, [initialCompany]);
+  useWhenChanged([pipelines], () => setPipelineRows(pipelines), { runOnMount: false });
+  useWhenChanged([projects], () => setProjectRows(projects), { runOnMount: false });
+  useWhenChanged([companies], () => setCompanyRows(companies), { runOnMount: false });
+  useWhenChanged([initialCompany], () => setCompany(initialCompany), { runOnMount: false });
 
   const tabParam = searchParams.get("tab");
 
@@ -362,15 +357,27 @@ export function Company360Shell({
 
   return (
     <WorkspaceChrome>
-        <header className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 backdrop-blur-sm">
-          <div className="min-w-0 truncate text-[12px] text-carbon-blue/55">
+        <header className="sticky top-0 z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 py-1.5 backdrop-blur-sm lg:h-11 lg:flex-nowrap lg:py-0">
+          <div className="order-1 min-w-0 shrink truncate text-[12px] text-carbon-blue/55">
             <Link href="/companies" className="font-semibold text-carbon-blue/65 hover:text-upcycle-orange">
               Companies
             </Link>
             <span className="text-carbon-blue/25"> / </span>
-            <span className="font-semibold text-carbon-blue">{company.Title}</span>
+            <button
+              type="button"
+              onClick={() => jumpToWorkspaceSection("top")}
+              title="Scroll to top (G then 0)"
+              className="cursor-pointer font-semibold text-carbon-blue transition-colors hover:text-upcycle-orange"
+            >
+              {company.Title}
+            </button>
           </div>
-          <RoleSwitcher companies={visibleCompanies} />
+          <div className="order-3 flex w-full min-w-0 justify-start lg:order-2 lg:w-auto lg:flex-1 lg:justify-center">
+            <CompanySectionNav items={navSections} />
+          </div>
+          <div className="order-2 shrink-0 lg:order-3">
+            <RoleSwitcher companies={visibleCompanies} />
+          </div>
         </header>
 
         <WorkspaceMain>
@@ -405,6 +412,7 @@ export function Company360Shell({
             smartDocs={smartDocs}
             documentKnowledge={documentKnowledge}
             assignableUsers={assignableUsers}
+            onNavSectionsChange={setNavSections}
           />
         </WorkspaceMain>
     </WorkspaceChrome>
