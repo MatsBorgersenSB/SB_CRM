@@ -137,7 +137,7 @@ export function CompaniesOperationsShell({
     [],
   );
 
-  useWorkspaceFilterBridge("companies", [...COMPANY_FILTER_KEYS], applyBridge);
+  useWorkspaceFilterBridge("companies", [...COMPANY_FILTER_KEYS], applyBridge, DEFAULT_FILTERS);
 
   const visibleCompanies = useMemo(
     () => filterCompaniesForUser(companyRows, user),

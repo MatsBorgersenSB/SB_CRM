@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { deal360Href } from "@/types/relationship-navigation";
+import { recordWorkspaceVisit } from "@/lib/recent-workspace-visits";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { notFound } from "next/navigation";
@@ -88,6 +90,22 @@ export function Deal360PageShell({
     // Non–client-lead: allow resolve from full portfolio if scope filter was empty
     (user.role === "client_lead" ? undefined : pipelines.find(matchDeal));
   const [pipeline, setPipeline] = useState(initialPipeline);
+
+  useEffect(() => {
+    if (!pipeline) return;
+    const linkedCompany = scopedCompanies.find(
+      (c) =>
+        c.pipelineIds?.includes(pipeline.id) ||
+        pipeline.linkedCompanyIds?.includes(c.CompanyID),
+    );
+    recordWorkspaceVisit({
+      kind: "opportunity",
+      id: pipeline.id,
+      label: pipeline.assetName,
+      subtitle: linkedCompany?.Title,
+      href: deal360Href(pipeline.id),
+    });
+  }, [pipeline, scopedCompanies]);
 
   useEffect(() => {
     const incoming =

@@ -31,6 +31,8 @@ import { workspaceDocumentsContextFromContact } from "@/lib/workspace-documents-
 import { canDeleteContact } from "@/lib/permissions";
 import { transferContactRecord } from "@/lib/sync-company";
 import { getContactDisplayName, type BuyingRole, type UpdateContactInput } from "@/types/contact";
+import { contact360Href } from "@/types/relationship-navigation";
+import { recordWorkspaceVisit } from "@/lib/recent-workspace-visits";
 import type { EditableContactField as EditableContactFieldName } from "@/types/contact";
 import type { EmploymentStatus } from "@/types/contact-lifecycle";
 import {
@@ -117,6 +119,16 @@ export function Contact360LivingWorkspace({
 }) {
   const { contact, linkedPipelineIds } = record;
   const [documentCount, setDocumentCount] = useState(0);
+
+  useEffect(() => {
+    recordWorkspaceVisit({
+      kind: "contact",
+      id: contact.ContactID,
+      label: getContactDisplayName(contact),
+      subtitle: company.Title,
+      href: contact360Href(contact.ContactID),
+    });
+  }, [contact, company.Title]);
   // Seed from synced mail so the verdict is honest on first paint; live Outlook refines it.
   const [lastMailAt, setLastMailAt] = useState<string | null>(() => {
     const email = record.contact.Email?.trim().toLowerCase();

@@ -10,6 +10,7 @@ import {
   type CompanySectionNavItem,
 } from "@/components/company-360/company-section-nav";
 import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
+import { recordWorkspaceVisit } from "@/lib/recent-workspace-visits";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { WorkspaceMain } from "@/components/ui/workspace-main";
 import { useAuth } from "@/context/auth-context";
@@ -86,6 +87,18 @@ export function Company360Shell({
   useWhenChanged([projects], () => setProjectRows(projects), { runOnMount: false });
   useWhenChanged([companies], () => setCompanyRows(companies), { runOnMount: false });
   useWhenChanged([initialCompany], () => setCompany(initialCompany), { runOnMount: false });
+
+  useEffect(() => {
+    const href = company360Href(company.CompanyID);
+    recordWorkspaceVisit({
+      kind: "company",
+      id: company.CompanyID,
+      label: company.Title,
+      href,
+      secondaryHref: `${href}#documents`,
+      secondaryLabel: "Documents",
+    });
+  }, [company.CompanyID, company.Title]);
 
   const tabParam = searchParams.get("tab");
 

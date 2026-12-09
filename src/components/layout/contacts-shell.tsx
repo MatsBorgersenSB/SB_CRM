@@ -99,7 +99,7 @@ export function ContactsShell({
     [],
   );
 
-  useWorkspaceFilterBridge("contacts", [...CONTACT_FILTER_KEYS], applyBridge);
+  useWorkspaceFilterBridge("contacts", [...CONTACT_FILTER_KEYS], applyBridge, DEFAULT_FILTERS);
 
   const scopedCompanies = useMemo(
     () => filterCompaniesForUser(companyRows, user),

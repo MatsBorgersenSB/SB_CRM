@@ -83,6 +83,16 @@ export function MailShell({
   const router = useRouter();
   const searchParams = useSearchParams();
   const deepLinkConversationId = searchParams.get("c")?.trim() || null;
+  const urlMode = searchParams.get("mode")?.trim() || null;
+  const rawUrlView = searchParams.get("view")?.trim() || null;
+  const urlView: MailView | null =
+    rawUrlView === "all" ||
+    rawUrlView === "needs_you" ||
+    rawUrlView === "waiting" ||
+    rawUrlView === "unlinked" ||
+    rawUrlView === "system"
+      ? rawUrlView
+      : null;
   const {
     state: filterState,
     searchQuery,
@@ -138,12 +148,15 @@ export function MailShell({
       setSyncingMailbox(false);
     }
   };
-  // Decide first: Clear My Mail when the queue has work; otherwise Needs you / all.
-  const [view, setView] = useState<MailView>(() =>
-    countMailViews(groupMailIntoThreads(messages)).needs_you > 0 ? "needs_you" : "all",
-  );
+  // Decide first: respect explicit URL mode/view; otherwise Clear My Mail when the queue has work.
+  const [view, setView] = useState<MailView>(() => {
+    if (urlView) return urlView;
+    return countMailViews(groupMailIntoThreads(messages)).needs_you > 0 ? "needs_you" : "all";
+  });
   const [clearMode, setClearMode] = useState(() => {
     if (deepLinkConversationId) return false;
+    if (urlMode === "clear") return true;
+    if (urlView) return false;
     return buildMailClearQueue(groupMailIntoThreads(messages)).length > 0;
   });
   const [undoHandledId, setUndoHandledId] = useState<string | null>(null);
@@ -151,6 +164,17 @@ export function MailShell({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useWhenChanged([urlMode, urlView], () => {
+    if (urlMode === "clear") {
+      setClearMode(true);
+      return;
+    }
+    if (urlView) {
+      setView(urlView);
+      setClearMode(false);
+    }
+  }, { runOnMount: false });
 
   useWhenChanged([deepLinkConversationId], () => {
     if (!deepLinkConversationId) return;

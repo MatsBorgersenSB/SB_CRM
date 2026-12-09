@@ -303,7 +303,7 @@ export function KnowledgeShell({
           ) : null}
 
           {missing.length > 0 ? (
-            <WorkspacePanel title="Needs a document" count={missing.length}>
+            <WorkspacePanel id="needs-document" title="Needs a document" count={missing.length}>
               <div className="-mx-6 -my-5">
                 {missing.slice(0, 3).map((item) => (
                   <MissingCriticalDocumentRow key={item.id} item={item} />
@@ -314,6 +314,7 @@ export function KnowledgeShell({
 
           {smartDocs.knowledgeAtRisk.length > 0 ? (
             <WorkspacePanel
+              id="at-risk"
               title="Knowledge at risk"
               count={smartDocs.knowledgeAtRisk.length}
             >
@@ -331,7 +332,7 @@ export function KnowledgeShell({
             variant="collapsed"
           />
 
-          <WorkspacePanel title="Documents" count={displayedRows.length}>
+          <WorkspacePanel id="documents" title="Documents" count={displayedRows.length}>
             <div className="flex flex-col gap-4">
               <div className={`-mx-6 -mt-5 ${WORKSPACE_PANEL_SURFACE} rounded-none border-x-0 border-t-0`}>
                 <FilterToolbar

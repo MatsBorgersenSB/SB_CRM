@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useWhenChanged } from "@/hooks/use-when-changed";
 import { ProjectsDirectory } from "@/components/project/projects-directory";
 import { ProjectCreateButton } from "@/components/project/project-create-button";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
@@ -61,9 +63,32 @@ function filterProjects(
   });
 }
 
+function filtersFromSearchParams(params: URLSearchParams): WorkspaceFilterValues {
+  const kind = params.get("kind");
+  const status = params.get("status");
+  const health = params.get("health");
+  return {
+    kind: kind ? kind.split(",").filter(Boolean) : [],
+    status: status ? status.split(",").filter(Boolean) : [],
+    health: health && health.trim() ? health.trim() : "all",
+  };
+}
+
 export function ProjectsOperationsShell({ projects }: { projects: Project[] }) {
-  const [filters, setFilters] = useState<WorkspaceFilterValues>(DEFAULT_FILTERS);
+  const searchParams = useSearchParams();
+  const queryString = searchParams.toString();
+  const [filters, setFilters] = useState<WorkspaceFilterValues>(() =>
+    filtersFromSearchParams(searchParams),
+  );
   const [search, setSearch] = useState("");
+
+  useWhenChanged(
+    [queryString],
+    () => {
+      setFilters(filtersFromSearchParams(new URLSearchParams(queryString)));
+    },
+    { runOnMount: false },
+  );
 
   const filterDefinitions: FilterDefinition[] = useMemo(
     () => [

@@ -43,6 +43,8 @@ import type {
   ProjectStakeholderRecord,
 } from "@/types/project-relationships";
 import type { StandardBioUserRecord } from "@/types/user-access";
+import { project360Href } from "@/types/relationship-navigation";
+import { recordWorkspaceVisit } from "@/lib/recent-workspace-visits";
 
 export function Project360PageShell({
   projectId,
@@ -100,6 +102,20 @@ export function Project360PageShell({
   }, []);
 
   const resolvedProject = useMemo(() => currentProject ?? null, [currentProject]);
+
+  useEffect(() => {
+    if (!resolvedProject) return;
+    const linkedCompany = currentCompanies.find(
+      (c) => c.CompanyID === resolvedProject.linkedCompanyId,
+    );
+    recordWorkspaceVisit({
+      kind: "project",
+      id: resolvedProject.id,
+      label: resolvedProject.name,
+      subtitle: linkedCompany?.Title,
+      href: project360Href(resolvedProject.id),
+    });
+  }, [resolvedProject, currentCompanies]);
 
   const standardBioUserOptions = useMemo(() => {
     const extras: SharePointPerson[] = resolvedProject

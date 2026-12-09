@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useWhenChanged } from "@/hooks/use-when-changed";
 import { OpportunitiesKanbanBoard } from "@/components/opportunity/opportunities-kanban-board";
 import { OpportunitiesOperationsTable } from "@/components/opportunity/opportunities-operations-table";
 import { OpportunityCreateModal } from "@/components/opportunity/opportunity-create-modal";
@@ -89,28 +91,51 @@ export function OpportunitiesOperationsShell({
   commercialPackages,
 }: OpportunitiesOperationsShellProps) {
   const { user } = useAuth();
+  const searchParams = useSearchParams();
+  const urlDisplay = searchParams.get("display");
+  const urlPipeline = searchParams.get("pipeline");
   const [toolbarFilters, setToolbarFilters] = useState<WorkspaceFilterValues>(DEFAULT_FILTERS);
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState("all");
   const [activeTool, setActiveTool] = useState<OpportunitiesWorkspaceTool>(null);
   const [createdPipelines, setCreatedPipelines] = useState<PipelineRow[]>([]);
   const [createdCompanies, setCreatedCompanies] = useState<Company[]>([]);
-  const [viewMode, setViewMode] = useState<OpportunitiesViewMode>("list");
-  const [pipelineId, setPipelineId] = useState<SalesPipelineId>("project-sales");
+  const [viewMode, setViewMode] = useState<OpportunitiesViewMode>(() =>
+    urlDisplay === "list" || urlDisplay === "tiles" ? urlDisplay : "list",
+  );
+  const [pipelineId, setPipelineId] = useState<SalesPipelineId>(() =>
+    urlPipeline === "project-sales" || urlPipeline === "offer-sales"
+      ? urlPipeline
+      : "project-sales",
+  );
   const [stageOverrides, setStageOverrides] = useState<Record<string, SalesStageId>>({});
 
   useEffect(() => {
     try {
-      const savedView = window.localStorage.getItem(VIEW_MODE_KEY);
-      if (savedView === "list" || savedView === "tiles") setViewMode(savedView);
-      const savedPipeline = window.localStorage.getItem(PIPELINE_KEY);
-      if (savedPipeline === "project-sales" || savedPipeline === "offer-sales") {
-        setPipelineId(savedPipeline);
+      if (urlDisplay !== "list" && urlDisplay !== "tiles") {
+        const savedView = window.localStorage.getItem(VIEW_MODE_KEY);
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate view preference from localStorage after mount
+        if (savedView === "list" || savedView === "tiles") setViewMode(savedView);
+      }
+      if (urlPipeline !== "project-sales" && urlPipeline !== "offer-sales") {
+        const savedPipeline = window.localStorage.getItem(PIPELINE_KEY);
+        if (savedPipeline === "project-sales" || savedPipeline === "offer-sales") {
+          setPipelineId(savedPipeline);
+        }
       }
     } catch {
       /* storage unavailable — defaults are fine */
     }
-  }, []);
+  }, [urlDisplay, urlPipeline]);
+
+  useWhenChanged([urlDisplay, urlPipeline], () => {
+    if (urlDisplay === "list" || urlDisplay === "tiles") {
+      setViewMode(urlDisplay);
+    }
+    if (urlPipeline === "project-sales" || urlPipeline === "offer-sales") {
+      setPipelineId(urlPipeline);
+    }
+  }, { runOnMount: false });
 
   const changeViewMode = useCallback((mode: OpportunitiesViewMode) => {
     setViewMode(mode);
@@ -148,8 +173,8 @@ export function OpportunitiesOperationsShell({
     [],
   );
 
-  useWorkspaceFilterBridge("opportunities", [...OPPORTUNITY_FILTER_KEYS], applyBridge);
-  useWorkspaceFilterBridge("cvm", [...OPPORTUNITY_FILTER_KEYS], applyBridge);
+  useWorkspaceFilterBridge("opportunities", [...OPPORTUNITY_FILTER_KEYS], applyBridge, DEFAULT_FILTERS);
+  useWorkspaceFilterBridge("cvm", [...OPPORTUNITY_FILTER_KEYS], applyBridge, DEFAULT_FILTERS);
 
   const scopedCompanies = useMemo(() => {
     const base = filterCompaniesForUser(companies, user);
