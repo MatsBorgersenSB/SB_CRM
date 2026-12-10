@@ -960,15 +960,33 @@ enum Role {
 }
 
 model User {
-  id        String     @id @default(cuid())
-  email     String     @unique
-  name      String?
-  role      Role       @default(REP)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  auditLogs AuditLog[]
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String?
+  /// FS-013 enterprise Role used for RBAC predicates.
+  role            Role      @default(REP)
+  /// SmartCRM access tier (superuser/admin/commercial/engineer/client_lead).
+  accessRole      String?
+  azureOid        String?   @unique
+  isActive        Boolean   @default(true)
+  /// active | disabled | inactive | archived
+  status          String    @default("active")
+  /// SharePoint-compatible numeric person id used across CRM ownership fields.
+  legacyNumericId Int?      @unique
+  userCode        String?   @unique
+  businessFunction String?
+  team            String?   @default("Commercial")
+  license         String?   @default("SmartCRM Standard")
+  ownershipScope  String?   @default("none")
+  ownedCompanyIds Json?
+  lastActiveAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  auditLogs       AuditLog[]
 
   @@index([role])
+  @@index([isActive])
+  @@index([status])
   @@map("users")
 }
 
@@ -1200,4 +1218,14 @@ model MarketFactRecord {
   @@index([placeId, decision])
   @@index([originKind, originRefId])
   @@map("market_fact_records")
+}
+
+model OutlookBridgeJti {
+  /// SHA-256 hex digest of the single-use Outlook dialog bridge token jti.
+  jtiHash    String   @id
+  expiresAt  DateTime
+  consumedAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("outlook_bridge_jtis")
 }

@@ -10,8 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import {
-  installOutlookSessionFetchBridge,
-  saveOutlookSessionToken,
+  clearLegacyOutlookSessionStorage,
+  isTrustedDialogMessageOrigin,
   whenOfficeReady,
 } from "@/lib/outlook-office";
 import { markOutlookPaneReady } from "@/lib/outlook-addin-shell";
@@ -59,7 +59,6 @@ function appOrigin(): string {
 }
 
 async function claimBridgeToken(bridgeToken: string): Promise<boolean> {
-  installOutlookSessionFetchBridge();
   if (
     typeof document !== "undefined" &&
     typeof (document as { requestStorageAccess?: () => Promise<void> }).requestStorageAccess ===
@@ -79,15 +78,7 @@ async function claimBridgeToken(bridgeToken: string): Promise<boolean> {
     body: JSON.stringify({ bridgeToken }),
     cache: "no-store",
   });
-  if (!response.ok) return false;
-
-  const payload = (await response.json().catch(() => null)) as {
-    sessionToken?: string;
-  } | null;
-  if (payload?.sessionToken) {
-    saveOutlookSessionToken(payload.sessionToken);
-  }
-  return true;
+  return response.ok;
 }
 
 function parseDialogMessage(raw: string): {
@@ -238,12 +229,15 @@ export async function openOutlookSignInDialog(
           dialog.addEventHandler(
             Office.EventType.DialogMessageReceived,
             (arg) => {
+              const expectedOrigin = appOrigin();
+              if (!isTrustedDialogMessageOrigin(arg, expectedOrigin)) {
+                onTrace?.(traceLine("dialog.message.rejected", "untrusted origin"));
+                return;
+              }
               const message =
                 typeof arg === "object" && arg && "message" in arg
                   ? String((arg as { message: string }).message)
-                  : typeof arg === "string"
-                    ? arg
-                    : "";
+                  : "";
               const parsed = parseDialogMessage(message);
               if (!parsed.authenticated) return;
               if (parsed.bridgeToken?.trim()) {
@@ -499,7 +493,7 @@ export function OutlookAuthGate({ children }: { children: ReactNode }) {
 
   // Office.onReady must run on mount regardless of authentication status
   useEffect(() => {
-    installOutlookSessionFetchBridge();
+    clearLegacyOutlookSessionStorage();
     if (typeof window !== "undefined") {
       const host = window.location.host;
       const signInUrl = buildOutlookSignInUrl();

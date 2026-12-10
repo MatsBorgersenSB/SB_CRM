@@ -9,21 +9,28 @@ function env(...keys: string[]): string {
 }
 
 /**
- * Public Application (client) ID — safe as a last-resort fallback so provider
- * init never sees `undefined`. Prefer AZURE_AD_CLIENT_ID in Vercel.
+ * Local/dev-only client ID fallback so provider init can run without Vercel env.
+ * Never used when NODE_ENV === "production".
  */
 const FALLBACK_AZURE_AD_CLIENT_ID = "5423dfce-1efa-4ddf-a567-28c201b5c29f";
 
 export function getAzureAdClientId(): string {
-  return (
-    env(
-      "AZURE_AD_CLIENT_ID",
-      "AZURE_CLIENT_ID",
-      "AUTH_MICROSOFT_ENTRA_ID_ID",
-      // Legacy / misnamed Vercel keys (older Outlook plugin deploys)
-      "SMARTCRM_AZURE_CLIENT_ID",
-    ) || FALLBACK_AZURE_AD_CLIENT_ID
+  const configured = env(
+    "AZURE_AD_CLIENT_ID",
+    "AZURE_CLIENT_ID",
+    "AUTH_MICROSOFT_ENTRA_ID_ID",
+    // Legacy / misnamed Vercel keys (older Outlook plugin deploys)
+    "SMARTCRM_AZURE_CLIENT_ID",
   );
+  if (configured) return configured;
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "AZURE_AD_CLIENT_ID is required in production (no hardcoded client ID fallback).",
+    );
+  }
+
+  return FALLBACK_AZURE_AD_CLIENT_ID;
 }
 
 /**
@@ -41,41 +48,76 @@ export function getAzureAdClientSecret(): string {
   );
 }
 
-export function getAzureAdTenantId(): string {
-  return (
-    env(
-      "AZURE_AD_TENANT_ID",
-      "AZURE_TENANT_ID",
-      "AUTH_MICROSOFT_ENTRA_ID_TENANT_ID",
-      "SMARTCRM_AZURE_TENANT_ID",
-    ) || "organizations"
+const MULTI_TENANT_ALIASES = new Set(["organizations", "common", "consumers"]);
+const LOCAL_DEV_AUTH_SECRET = "smartcrm-local-dev-secret";
+
+export function isMultiTenantAlias(tenantId: string): boolean {
+  return MULTI_TENANT_ALIASES.has(tenantId.trim().toLowerCase());
+}
+
+/**
+ * Returns the explicitly configured single-tenant Entra ID (or null if unset
+ * or set to a multi-tenant alias like "organizations" / "common" / "consumers").
+ */
+export function getPinnedAzureAdTenantId(): string | null {
+  const configured = env(
+    "AZURE_AD_TENANT_ID",
+    "AZURE_TENANT_ID",
+    "AUTH_MICROSOFT_ENTRA_ID_TENANT_ID",
+    "SMARTCRM_AZURE_TENANT_ID",
   );
+  if (!configured || isMultiTenantAlias(configured)) return null;
+  return configured;
+}
+
+export function getAzureAdAppIdUri(): string {
+  return env("AZURE_AD_APP_ID_URI", "TEAMS_SSO_APP_ID_URI");
+}
+
+export function getAzureAdTenantId(): string {
+  const configured = env(
+    "AZURE_AD_TENANT_ID",
+    "AZURE_TENANT_ID",
+    "AUTH_MICROSOFT_ENTRA_ID_TENANT_ID",
+    "SMARTCRM_AZURE_TENANT_ID",
+  );
+
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || isMultiTenantAlias(configured)) {
+      throw new Error(
+        "AZURE_AD_TENANT_ID is required in production and must be a single-tenant ID (refusing organizations/common/consumers).",
+      );
+    }
+    return configured;
+  }
+
+  if (configured) return configured;
+
+  // Local/dev only — production must pin a single Entra tenant.
+  return "organizations";
 }
 
 /**
  * Prefer NEXTAUTH_SECRET, then AUTH_SECRET.
- * Always return a non-empty string so Auth.js never throws MissingSecret.
+ * Production fails closed when unset or set to the local-dev placeholder;
+ * local/dev uses a fixed non-production secret.
  */
 export function resolveAuthSecret(): string {
   const configured =
     process.env.NEXTAUTH_SECRET?.trim() || process.env.AUTH_SECRET?.trim();
+
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || configured === LOCAL_DEV_AUTH_SECRET) {
+      throw new Error(
+        "AUTH_SECRET or NEXTAUTH_SECRET is required in production (ephemeral secrets are disabled).",
+      );
+    }
+    return configured;
+  }
+
   if (configured) return configured;
 
-  // Never ship a guessable signing secret: a committed constant would let anyone forge sessions.
-  if (process.env.NODE_ENV !== "production") return "smartcrm-local-dev-secret";
-  return ephemeralSecret();
-}
-
-let ephemeral: string | undefined;
-
-/** Per-process random secret — fails closed (sessions do not survive/cross instances). */
-function ephemeralSecret(): string {
-  if (!ephemeral) {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    ephemeral = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    console.error("[SmartCRM] AUTH_SECRET / NEXTAUTH_SECRET is not set — using an ephemeral secret.");
-  }
-  return ephemeral;
+  return LOCAL_DEV_AUTH_SECRET;
 }
 
 /** Runtime presence check — never logs secret values. */

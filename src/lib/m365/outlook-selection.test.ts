@@ -7,11 +7,7 @@ import {
   toEwsMessageId,
   toGraphRestMessageId,
 } from "./outlook-selection";
-import {
-  readOutlookSessionToken,
-  saveOutlookSessionToken,
-} from "../outlook-office";
-import { OUTLOOK_SESSION_HEADER } from "../outlook-dialog-bridge";
+import { isTrustedDialogMessageOrigin } from "../outlook-office";
 import { isNonCanonicalVercelHost } from "../smartcrm-origin";
 
 describe("outlookSelectionFingerprint", () => {
@@ -50,13 +46,29 @@ describe("toGraphRestMessageId", () => {
   });
 });
 
-describe("Mac / WebKit Outlook session token bridge", () => {
-  it("persists and clears the session token in memory when WebKit blocks third-party cookies", () => {
-    assert.equal(OUTLOOK_SESSION_HEADER, "x-smartcrm-outlook-session");
-    saveOutlookSessionToken("  jwe-token-for-mac-webkit  ");
-    assert.equal(readOutlookSessionToken(), "jwe-token-for-mac-webkit");
-    saveOutlookSessionToken(null);
-    assert.equal(readOutlookSessionToken(), null);
+describe("Outlook dialog origin guard & canonical host detection", () => {
+  it("accepts only exact matching origins on DialogMessageReceived events", () => {
+    assert.equal(
+      isTrustedDialogMessageOrigin(
+        { message: '{"type":"authenticated"}', origin: "https://sb-crm-seven.vercel.app" },
+        "https://sb-crm-seven.vercel.app",
+      ),
+      true,
+    );
+    assert.equal(
+      isTrustedDialogMessageOrigin(
+        { message: '{"type":"authenticated"}', origin: "https://evil.example" },
+        "https://sb-crm-seven.vercel.app",
+      ),
+      false,
+    );
+    assert.equal(
+      isTrustedDialogMessageOrigin(
+        { message: '{"type":"authenticated"}' },
+        "https://sb-crm-seven.vercel.app",
+      ),
+      false,
+    );
   });
 
   it("detects per-deployment Vercel hosts so browser sign-in redirects to canonical origin", () => {

@@ -1,8 +1,10 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import { NextResponse, type NextRequest } from "next/server";
-import { getAzureAdClientId, getAzureAdTenantId } from "@/lib/auth-env";
 import { authTrace } from "@/lib/auth-debug";
-import { isInternalEmail } from "@/lib/domain-rules";
+import {
+  resolveTeamsSsoConfig,
+  resolveTeamsSsoUser,
+  verifyTeamsSsoToken,
+} from "@/lib/m365/teams-sso-server";
 import {
   authCookieOptions,
   isSecureAuthCookies,
@@ -16,6 +18,12 @@ export const dynamic = "force-dynamic";
 /**
  * FS-018 — exchange a Teams SSO token for a SmartCRM Auth.js session cookie.
  * Silent path: Teams getAuthToken → this route → Set-Cookie.
+ *
+ * Security (CRIT-06):
+ * - Fails closed (503) unless a single-tenant Entra GUID is configured.
+ * - Verifies signature via module-scope cached single-tenant JWKS with explicit issuer & audience.
+ * - Enforces `tid === tenantId`, `oid`, and `scp` containing `access_as_user`.
+ * - Resolves role strictly from active Prisma `User` (rejecting inactive/unprovisioned accounts).
  */
 export async function POST(req: NextRequest) {
   let token = "";
@@ -27,74 +35,52 @@ export async function POST(req: NextRequest) {
   }
 
   if (!token) {
-    return NextResponse.json({ error: "Missing Teams SSO token" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Missing Teams SSO token" },
+      { status: 400 },
+    );
   }
 
-  const clientId = getAzureAdClientId();
-  const tenantId = getAzureAdTenantId();
-  if (!clientId) {
-    return NextResponse.json({ error: "Azure AD client is not configured" }, { status: 503 });
+  const config = resolveTeamsSsoConfig();
+  if (!config) {
+    authTrace("teams.sso.misconfigured", {});
+    return NextResponse.json(
+      { error: "Teams SSO requires single-tenant Azure AD configuration" },
+      { status: 503 },
+    );
   }
 
   try {
-    const issuerCandidates =
-      tenantId && tenantId !== "organizations"
-        ? [
-            `https://login.microsoftonline.com/${tenantId}/v2.0`,
-            `https://sts.windows.net/${tenantId}/`,
-          ]
-        : undefined;
-
-    const jwks = createRemoteJWKSet(
-      new URL(
-        tenantId && tenantId !== "organizations"
-          ? `https://login.microsoftonline.com/${tenantId}/discovery/v2.0/keys`
-          : "https://login.microsoftonline.com/common/discovery/v2.0/keys",
-      ),
-    );
-
-    const { payload } = await jwtVerify(token, jwks, {
-      audience: [clientId, `api://${clientId}`],
-      ...(issuerCandidates ? { issuer: issuerCandidates } : {}),
-    });
-
-    const email = String(
-      payload.preferred_username ||
-        payload.upn ||
-        payload.email ||
-        payload.unique_name ||
-        "",
-    )
-      .trim()
-      .toLowerCase();
-
-    if (!email || !email.includes("@")) {
-      authTrace("teams.sso.no-email", { keys: Object.keys(payload) });
+    const verified = await verifyTeamsSsoToken(token, config);
+    if (!verified.ok) {
+      authTrace("teams.sso.claims.rejected", { error: verified.error });
       return NextResponse.json(
-        { error: "Teams token did not include an email claim" },
-        { status: 401 },
+        { error: verified.error },
+        { status: verified.status },
       );
     }
 
-    const name =
-      typeof payload.name === "string" && payload.name.trim()
-        ? payload.name.trim()
-        : email;
-    const azureOid =
-      typeof payload.oid === "string"
-        ? payload.oid
-        : typeof payload.sub === "string"
-          ? payload.sub
-          : null;
-    const azureTenantId =
-      typeof payload.tid === "string" ? payload.tid : tenantId === "organizations" ? null : tenantId;
+    const resolved = await resolveTeamsSsoUser(verified.claims);
+    if (!resolved.ok) {
+      authTrace("teams.sso.user.rejected", {
+        azureOid: verified.claims.azureOid,
+        error: resolved.error,
+      });
+      return NextResponse.json(
+        { error: resolved.error },
+        { status: resolved.status },
+      );
+    }
 
+    const { user } = resolved;
     const sessionJwt = await mintSessionTokenFromUserClaims({
-      email,
-      name,
-      accessRole: isInternalEmail(email) ? "superuser" : "commercial",
-      azureOid,
-      azureTenantId,
+      userId: user.id,
+      userNumericId: user.legacyNumericId,
+      email: user.email,
+      name: user.name,
+      accessRole: user.accessRole,
+      azureOid: user.azureOid,
+      azureTenantId: user.azureTenantId,
     });
 
     const secure = isSecureAuthCookies();
@@ -104,7 +90,7 @@ export async function POST(req: NextRequest) {
     const response = NextResponse.json(
       {
         ok: true,
-        user: { email, name },
+        user: { email: user.email, name: user.name },
       },
       { headers: { "Cache-Control": "no-store" } },
     );
@@ -114,7 +100,11 @@ export async function POST(req: NextRequest) {
       maxAge,
     });
 
-    authTrace("teams.sso.ok", { email, cookieName });
+    authTrace("teams.sso.ok", {
+      email: user.email,
+      accessRole: user.accessRole,
+      cookieName,
+    });
     return response;
   } catch (error) {
     authTrace("teams.sso.invalid", {

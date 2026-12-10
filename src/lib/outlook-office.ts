@@ -6,6 +6,7 @@
 
 const OFFICE_SCRIPT = "https://appsforoffice.microsoft.com/lib/1/hosted/office.js";
 const READY_TIMEOUT_MS = 20_000;
+const LEGACY_OUTLOOK_SESSION_STORAGE_KEY = "smartcrm.outlook.session-token";
 
 function getOffice(): typeof Office | undefined {
   return typeof Office !== "undefined" ? Office : undefined;
@@ -76,7 +77,11 @@ export async function whenOfficeReady(
   });
 }
 
-/** messageParent only after onReady — never touch Office.context earlier. */
+/**
+ * messageParent only after onReady — never touch Office.context earlier.
+ * Passes explicit `targetOrigin` on DialogAPI 1.2+ hosts so bridge tokens
+ * are only delivered to the SmartCRM parent origin.
+ */
 export async function messageParentSafe(
   message: string,
   timeoutMs: number = 4_000,
@@ -84,6 +89,21 @@ export async function messageParentSafe(
   const office = await whenOfficeReady(timeoutMs);
   if (!office?.context?.ui?.messageParent) return false;
   try {
+    const targetOrigin =
+      typeof window !== "undefined" ? window.location.origin : undefined;
+    if (targetOrigin) {
+      try {
+        (
+          office.context.ui.messageParent as (
+            msg: string,
+            options?: { targetOrigin?: string },
+          ) => void
+        )(message, { targetOrigin });
+        return true;
+      } catch {
+        /* DialogAPI 1.1 hosts reject the second options argument — fall back */
+      }
+    }
     office.context.ui.messageParent(message);
     return true;
   } catch {
@@ -91,79 +111,36 @@ export async function messageParentSafe(
   }
 }
 
-const OUTLOOK_SESSION_STORAGE_KEY = "smartcrm.outlook.session-token";
-const OUTLOOK_SESSION_HEADER_NAME = "x-smartcrm-outlook-session";
-let memoryOutlookSessionToken: string | null = null;
-let fetchBridgeInstalled = false;
-
-export function saveOutlookSessionToken(token: string | null | undefined): void {
-  const clean = token?.trim() || null;
-  memoryOutlookSessionToken = clean;
-  if (typeof window === "undefined") return;
+/**
+ * Validates `event.origin` on Office.js `DialogMessageReceived` events.
+ * Fails closed when `origin` is missing, malformed, or does not strictly match `expectedOrigin`.
+ */
+export function isTrustedDialogMessageOrigin(
+  arg: unknown,
+  expectedOrigin: string,
+): boolean {
+  if (!arg || typeof arg !== "object") return false;
+  const origin = "origin" in arg ? (arg as { origin?: unknown }).origin : undefined;
+  if (typeof origin !== "string" || !origin.trim()) return false;
   try {
-    if (clean) {
-      window.sessionStorage.setItem(OUTLOOK_SESSION_STORAGE_KEY, clean);
-    } else {
-      window.sessionStorage.removeItem(OUTLOOK_SESSION_STORAGE_KEY);
-    }
-  } catch {
-    /* WebKit private mode / restricted storage — in-memory token still works */
-  }
-}
-
-export function readOutlookSessionToken(): string | null {
-  if (memoryOutlookSessionToken) return memoryOutlookSessionToken;
-  if (typeof window === "undefined") return null;
-  try {
-    const stored = window.sessionStorage.getItem(OUTLOOK_SESSION_STORAGE_KEY)?.trim() || null;
-    if (stored) memoryOutlookSessionToken = stored;
-    return stored;
-  } catch {
-    return memoryOutlookSessionToken;
-  }
-}
-
-function isSameOriginApiUrl(input: RequestInfo | URL): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    const raw =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    const resolved = new URL(raw, window.location.origin);
-    return (
-      resolved.origin === window.location.origin &&
-      resolved.pathname.startsWith("/api/")
-    );
+    const actual = new URL(origin);
+    const expected = new URL(expectedOrigin);
+    if (actual.protocol !== "http:" && actual.protocol !== "https:") return false;
+    return actual.origin === expected.origin;
   } catch {
     return false;
   }
 }
 
 /**
- * Installs a same-origin fetch wrapper so Outlook task panes on macOS (WKWebView)
- * and Safari send the claimed session token via header when WebKit ITP blocks cookies.
+ * Scrub any legacy session token left in `window.sessionStorage` from prior builds.
+ * Sessions are now strictly HttpOnly cookies set by `/api/outlook/dialog-bridge/claim`.
  */
-export function installOutlookSessionFetchBridge(): void {
-  if (typeof window === "undefined" || fetchBridgeInstalled) return;
-  if (typeof window.fetch !== "function") return;
-  fetchBridgeInstalled = true;
-
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const token = readOutlookSessionToken();
-    if (!token || !isSameOriginApiUrl(input)) {
-      return originalFetch(input, init);
-    }
-
-    const headers = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    );
-    if (!headers.has(OUTLOOK_SESSION_HEADER_NAME)) {
-      headers.set(OUTLOOK_SESSION_HEADER_NAME, token);
-    }
-    return originalFetch(input, { ...init, headers });
-  };
+export function clearLegacyOutlookSessionStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(LEGACY_OUTLOOK_SESSION_STORAGE_KEY);
+  } catch {
+    /* WebKit private mode / restricted storage */
+  }
 }

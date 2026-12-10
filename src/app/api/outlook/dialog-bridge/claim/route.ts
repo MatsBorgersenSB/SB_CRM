@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   authCookieOptions,
+  consumeOutlookBridgeToken,
+  isAllowedBridgeRequestOrigin,
   isSecureAuthCookies,
   mintSessionTokenFromBridge,
-  readOutlookBridgeToken,
   sessionCookieName,
 } from "@/lib/outlook-dialog-bridge";
 import { authTrace } from "@/lib/auth-debug";
@@ -12,10 +13,22 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Task pane claims the dialog bridge token and receives a Set-Cookie in the
- * iframe cookie partition (where SameSite=Lax dialog cookies never land).
+ * Task pane claims the single-use dialog bridge token and receives an
+ * HttpOnly, Secure, SameSite=None (Partitioned) session cookie in the
+ * iframe cookie partition. Never returns a raw session JWT in JSON.
  */
 export async function POST(req: NextRequest) {
+  if (!isAllowedBridgeRequestOrigin(req)) {
+    authTrace("outlook.dialog-bridge.claim.forbidden-origin", {
+      origin: req.headers.get("origin"),
+      referer: req.headers.get("referer"),
+    });
+    return NextResponse.json(
+      { error: "Forbidden request origin", code: "INVALID_ORIGIN" },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   let bridgeToken = "";
   try {
     const body = (await req.json()) as { bridgeToken?: string };
@@ -27,28 +40,42 @@ export async function POST(req: NextRequest) {
   if (!bridgeToken) {
     return NextResponse.json(
       { error: "Missing bridgeToken", code: "BRIDGE_REQUIRED" },
-      { status: 400 },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
 
-  const bridge = await readOutlookBridgeToken(bridgeToken);
-  if (!bridge?.email) {
-    authTrace("outlook.dialog-bridge.claim.invalid", {});
+  const consumed = await consumeOutlookBridgeToken(bridgeToken);
+  if (!consumed.ok) {
+    authTrace("outlook.dialog-bridge.claim.rejected", {
+      reason: consumed.reason,
+    });
+    if (consumed.reason === "store_error") {
+      return NextResponse.json(
+        {
+          error: "Bridge verification store unavailable",
+          code: "BRIDGE_UNAVAILABLE",
+        },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     return NextResponse.json(
-      { error: "Invalid or expired bridge token", code: "BRIDGE_INVALID" },
-      { status: 401 },
+      {
+        error: "Invalid, expired, or already-used bridge token",
+        code:
+          consumed.reason === "replayed" ? "BRIDGE_REPLAYED" : "BRIDGE_INVALID",
+      },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
     );
   }
 
+  const bridge = consumed.payload;
   const secure = isSecureAuthCookies();
-  const sessionJwt = await mintSessionTokenFromBridge(bridge);
+  const { token: sessionJwt, maxAge } = await mintSessionTokenFromBridge(bridge);
   const cookieName = sessionCookieName(secure);
-  const maxAge = 60 * 60 * 8;
 
   const response = NextResponse.json(
     {
       ok: true,
-      sessionToken: sessionJwt,
       user: {
         email: bridge.email,
         name: typeof bridge.name === "string" ? bridge.name : null,
