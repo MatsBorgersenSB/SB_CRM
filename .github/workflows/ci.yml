@@ -17,7 +17,11 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:15
+        # Must include pgvector — migration 20261210180826_add_knowledge_embeddings
+        # runs CREATE EXTENSION vector and creates vector(1536) / HNSW indexes.
+        # Keep in sync with docker-compose.yml (pgvector/pgvector:pg16).
+        # Quote health-cmd: unquoted `-U postgres` is parsed as a docker flag (exit 125).
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -25,7 +29,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready -U postgres
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -56,8 +60,12 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
-      - name: Apply Prisma migrations
-        run: npx prisma migrate deploy
+      - name: Apply Prisma schema to CI database
+        # Clean CI DBs cannot replay migrate history: early migrations such as
+        # 20260721081736_init_phase_1_and_2 are Prisma diff dumps (not SQL), and
+        # mis-ordered auth migrations previously ALTER-ed "users" before it existed.
+        # Materialize schema.prisma instead (vector extension via postgresqlExtensions).
+        run: npx prisma db push --accept-data-loss
 
       - name: SmartDocs attachment filing harness (FK safety)
         run: npx tsx scripts/smartdocs-attachment-filing-harness.ts

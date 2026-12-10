@@ -156,6 +156,37 @@ export async function replacePendingMeetingProposals(
       companyId: scope.companyId ?? null,
     })),
   });
+
+  if (result.count > 0) {
+    const created = await prisma.knowledgeProposalRecord.findMany({
+      where: {
+        meetingId,
+        status: "proposed",
+        statement: { in: fresh.map((p) => p.statement) },
+      },
+      select: {
+        id: true,
+        statement: true,
+        impact: true,
+        evidence: true,
+        opportunityId: true,
+        companyId: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: result.count,
+    });
+    const { scheduleKnowledgeEmbeddingUpsert } = await import("@/lib/ai/embeddings");
+    for (const row of created) {
+      scheduleKnowledgeEmbeddingUpsert({
+        kind: "knowledge_proposal",
+        sourceId: row.id,
+        opportunityId: row.opportunityId,
+        companyId: row.companyId,
+        content: [row.statement, row.impact, row.evidence].filter(Boolean).join("\n"),
+      });
+    }
+  }
+
   return result.count;
 }
 
