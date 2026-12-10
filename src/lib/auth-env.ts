@@ -9,12 +9,17 @@ function env(...keys: string[]): string {
 }
 
 /**
- * True during `next build` page-data / compile phases.
+ * True during `next build` page-data / compile / export phases.
  * Runtime request handling must still fail closed; build must not crash when
  * Preview/Production secrets are not injected into the build workers.
+ *
+ * `npm_lifecycle_event === "build"` covers Turbopack page-data workers that
+ * sometimes omit `NEXT_PHASE`.
  */
 export function isNextProductionBuild(): boolean {
-  return process.env.NEXT_PHASE === "phase-production-build";
+  const phase = process.env.NEXT_PHASE?.trim();
+  if (phase === "phase-production-build" || phase === "phase-export") return true;
+  return process.env.npm_lifecycle_event === "build";
 }
 
 /**

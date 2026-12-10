@@ -1,8 +1,11 @@
 import { Inngest } from "inngest";
 
 const isProduction = process.env.NODE_ENV === "production";
+const phase = process.env.NEXT_PHASE?.trim();
 const isNextProductionBuild =
-  process.env.NEXT_PHASE === "phase-production-build";
+  phase === "phase-production-build" ||
+  phase === "phase-export" ||
+  process.env.npm_lifecycle_event === "build";
 
 if (
   isProduction &&

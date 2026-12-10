@@ -225,20 +225,22 @@ async function azureDiscoveryFetch(
 
 function buildAzureAdProvider() {
   const isProduction = process.env.NODE_ENV === "production";
+  const failClosedRuntime = isProduction && !isNextProductionBuild();
   // Never pass undefined — Auth.js treats missing clientId as Configuration error.
   // Hardcoded client id is local/dev only (auth-env throws in production when unset).
   const clientId =
     azureClientId ||
-    (isProduction ? "" : "5423dfce-1efa-4ddf-a567-28c201b5c29f");
+    (failClosedRuntime ? "" : "5423dfce-1efa-4ddf-a567-28c201b5c29f");
   // Secret must stay in env only. Empty string keeps startup alive; sign-in will fail clearly.
   const clientSecret = azureClientSecret || "";
   const tenantId = azureTenantId;
-  if (isProduction && (!tenantId || TENANT_ALIASES.has(tenantId))) {
+  if (failClosedRuntime && (!tenantId || TENANT_ALIASES.has(tenantId))) {
     throw new Error(
       "AZURE_AD_TENANT_ID must be set to a single tenant in production.",
     );
   }
-  const safeTenant = tenantId || "organizations";
+  const safeTenant =
+    tenantId && !TENANT_ALIASES.has(tenantId) ? tenantId : "organizations";
   const issuer =
     azureIssuer || `https://login.microsoftonline.com/${safeTenant}/v2.0`;
 
