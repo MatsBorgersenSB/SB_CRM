@@ -15,12 +15,17 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.119",
+    "@ai-sdk/openai": "^4.0.133",
     "@anthropic-ai/sdk": "^0.135.0",
+    "@mendable/firecrawl-js": "^4.58.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@prisma/adapter-pg": "^7.9.0",
     "@prisma/client": "^7.9.0",
     "@sentry/nextjs": "^11.8.0",
     "@tanstack/react-table": "^8.21.3",
     "@vercel/blob": "^2.8.2",
+    "ai": "^7.1.4",
     "docx": "^9.7.1",
     "inngest": "^4.26.0",
     "jszip": "^3.10.1",
@@ -31,7 +36,8 @@
     "pg": "^8.22.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "unpdf": "^1.8.1"
+    "unpdf": "^1.8.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
@@ -55,5 +61,13 @@
   },
   "lint-staged": {
     "*.{ts,tsx,mjs}": "eslint --fix"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.9.0": true,
+    "prisma@7.9.0": true,
+    "esbuild@0.28.1": true,
+    "sharp@0.34.5": true,
+    "protobufjs@7.6.6": true,
+    "unrs-resolver@1.12.2": true
   }
 }

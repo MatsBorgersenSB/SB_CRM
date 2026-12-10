@@ -18,6 +18,8 @@ import {
  * or non-secure salt fallback).
  * `/api/teams/bot` is exempted from NextAuth cookie checks here AFTER header stripping,
  * because it authenticates callers via Azure Bot Framework Bearer JWT (`src/lib/m365/teams-bot-auth.ts`).
+ * `/api/mcp` is exempted so MCP clients can use Bearer `MCP_API_TOKEN`; the route
+ * still requires a session cookie or that bearer (`src/lib/mcp/authorize.ts`).
  */
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -49,6 +51,7 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/api/teams/bot/") ||
     pathname.startsWith("/api/health") ||
     pathname.startsWith("/api/inngest") ||
+    pathname.startsWith("/api/mcp") ||
     pathname.startsWith("/monitoring") ||
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/api/azure-start") ||

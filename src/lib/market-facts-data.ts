@@ -36,7 +36,8 @@ function isOriginKind(value: string | null | undefined): value is MarketFactOrig
     value === "manual" ||
     value === "finding" ||
     value === "research_report" ||
-    value === "watcher"
+    value === "watcher" ||
+    value === "discovery"
   );
 }
 
@@ -240,6 +241,13 @@ export async function createMarketFactRecord(
     }
     throw error;
   }
+
+  const { scheduleKnowledgeEmbeddingUpsert } = await import("@/lib/ai/embeddings");
+  scheduleKnowledgeEmbeddingUpsert({
+    kind: "market_fact",
+    sourceId: id,
+    content: [data.title, data.statement, data.offerLine].filter(Boolean).join("\n"),
+  });
 
   return {
     facts: await readMarketFacts(),
