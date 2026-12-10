@@ -1,10 +1,41 @@
+/**
+ * SSRF-hardened fetch (DNS + private CIDR + redirect revalidation).
+ * Sync URL helpers live in ./safe-url.ts so client bundles can validate without
+ * pulling node:dns / undici (Vercel/Turbopack client chunk error).
+ * Do not import this module from Client Components — use ./safe-url instead.
+ */
 import { lookup as dnsLookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
 import { Agent, type RequestInit as UndiciRequestInit } from "undici";
+import {
+  SafeUrlError,
+  assertSafeUrlSync,
+  detectIpFamily,
+  hostMatchesAllowlist,
+  isBlockedIp,
+  isNonCanonicalIpHostname,
+  isPublicHttpUrl,
+  sanitizeHttpUrl,
+  stripUrlHostnameBrackets,
+  type SafeUrlOptions,
+  type SafeUrlProtocol,
+} from "./safe-url";
 
-export type SafeFetchProtocol = "http:" | "https:";
+export {
+  assertSafeUrlSync,
+  hostMatchesAllowlist,
+  isBlockedIp,
+  isNonCanonicalIpHostname,
+  isPublicHttpUrl,
+  sanitizeHttpUrl,
+};
 
-export type SafeFetchOptions = {
+/** @deprecated Prefer SafeUrlError — kept as alias for existing callers/tests. */
+export const SafeFetchError = SafeUrlError;
+export type SafeFetchError = SafeUrlError;
+
+export type SafeFetchProtocol = SafeUrlProtocol;
+
+export type SafeFetchOptions = SafeUrlOptions & {
   method?: string;
   headers?: HeadersInit;
   body?: BodyInit | null;
@@ -16,15 +47,6 @@ export type SafeFetchOptions = {
   overflow?: "truncate" | "reject";
   /** Max redirect hops, each re-validated. Default 5. */
   maxRedirects?: number;
-  /** Allowed URL schemes. Default `http:` + `https:`. */
-  allowedProtocols?: SafeFetchProtocol[];
-  /** When true, only `https:` is accepted (webhooks, tender env bases). */
-  requireHttps?: boolean;
-  /**
-   * Exact host or `*.suffix` patterns (case-insensitive).
-   * Enforced on the initial URL and every redirect hop.
-   */
-  allowHosts?: string[];
   signal?: AbortSignal;
   /** Test seam: replace DNS resolution. */
   lookupAll?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
@@ -37,25 +59,6 @@ export type SafeFetchResult = {
   finalUrl: string;
   body: Uint8Array;
 };
-
-export class SafeFetchError extends Error {
-  readonly code:
-    | "INVALID_URL"
-    | "SSRF_BLOCKED"
-    | "REDIRECT_LIMIT"
-    | "BODY_TOO_LARGE"
-    | "FETCH_FAILED";
-
-  constructor(
-    code: SafeFetchError["code"],
-    message: string,
-    options?: { cause?: unknown },
-  ) {
-    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = "SafeFetchError";
-    this.code = code;
-  }
-}
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_BYTES = 1_500_000;
@@ -72,153 +75,6 @@ const SENSITIVE_HEADER_NAMES = new Set([
   "ocp-apim-subscription-key",
 ]);
 
-const blockedRanges = (() => {
-  const list = new BlockList();
-  // IPv4 special-use / private
-  list.addAddress("0.0.0.0", "ipv4");
-  list.addSubnet("0.0.0.0", 8, "ipv4"); // "this" network
-  list.addSubnet("10.0.0.0", 8, "ipv4"); // RFC1918
-  list.addSubnet("100.64.0.0", 10, "ipv4"); // carrier-grade NAT
-  list.addSubnet("127.0.0.0", 8, "ipv4"); // loopback
-  list.addSubnet("169.254.0.0", 16, "ipv4"); // link-local / cloud metadata
-  list.addSubnet("172.16.0.0", 12, "ipv4"); // RFC1918
-  list.addSubnet("192.0.0.0", 24, "ipv4"); // IETF protocol
-  list.addSubnet("192.0.2.0", 24, "ipv4"); // TEST-NET-1
-  list.addSubnet("192.168.0.0", 16, "ipv4"); // RFC1918
-  list.addSubnet("198.18.0.0", 15, "ipv4"); // benchmarking
-  list.addSubnet("198.51.100.0", 24, "ipv4"); // TEST-NET-2
-  list.addSubnet("203.0.113.0", 24, "ipv4"); // TEST-NET-3
-  list.addSubnet("224.0.0.0", 4, "ipv4"); // multicast
-  list.addSubnet("240.0.0.0", 4, "ipv4"); // reserved
-  list.addAddress("255.255.255.255", "ipv4");
-
-  // IPv6 special-use / private
-  list.addAddress("::", "ipv6");
-  list.addAddress("::1", "ipv6");
-  list.addSubnet("fc00::", 7, "ipv6"); // unique local
-  list.addSubnet("fe80::", 10, "ipv6"); // link-local
-  list.addSubnet("ff00::", 8, "ipv6"); // multicast
-  list.addSubnet("2001:db8::", 32, "ipv6"); // documentation
-  return list;
-})();
-
-const IPV4_MAPPED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
-const IPV4_MAPPED_HEX = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i;
-
-function stripBrackets(hostname: string): string {
-  return hostname.startsWith("[") && hostname.endsWith("]")
-    ? hostname.slice(1, -1)
-    : hostname;
-}
-
-function normalizeIp(ip: string): string {
-  return stripBrackets(ip).trim().toLowerCase().replace(/^:ffff:/, "::ffff:");
-}
-
-/** True when an IP literal is loopback / private / link-local / CGNAT / multicast / reserved. */
-export function isBlockedIp(ip: string): boolean {
-  const normalized = normalizeIp(ip);
-  const family = isIP(normalized);
-  if (family === 4) {
-    return blockedRanges.check(normalized, "ipv4");
-  }
-  if (family === 6) {
-    const dotted = IPV4_MAPPED.exec(normalized);
-    if (dotted) return blockedRanges.check(dotted[1], "ipv4");
-
-    const hexMapped = IPV4_MAPPED_HEX.exec(normalized);
-    if (hexMapped) {
-      const hi = Number.parseInt(hexMapped[1], 16);
-      const lo = Number.parseInt(hexMapped[2], 16);
-      const embedded = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-      return blockedRanges.check(embedded, "ipv4");
-    }
-
-    return blockedRanges.check(normalized, "ipv6");
-  }
-  return true;
-}
-
-/**
- * Reject non-canonical IP host encodings used to bypass dotted-quad checks
- * (decimal, hex, octal-ish dotted forms that `isIP` does not accept).
- */
-export function isNonCanonicalIpHostname(hostname: string): boolean {
-  const host = stripBrackets(hostname).trim().toLowerCase();
-  if (!host || isIP(host)) return false;
-  if (/^\d+$/.test(host)) return true; // decimal IPv4 e.g. 2130706433
-  if (/^0x[0-9a-f]+$/i.test(host)) return true;
-  if (/^[\d.]+$/.test(host)) return true; // octal / ambiguous dotted
-  if (/^[\d.a-fx]+$/i.test(host) && host.includes("0x")) return true;
-  return false;
-}
-
-export function hostMatchesAllowlist(hostname: string, patterns: string[]): boolean {
-  const host = stripBrackets(hostname).trim().toLowerCase().replace(/\.$/, "");
-  for (const pattern of patterns) {
-    const raw = pattern.trim().toLowerCase();
-    if (!raw) continue;
-    if (raw.startsWith("*.")) {
-      const apex = raw.slice(2);
-      if (!apex) continue;
-      if (host === apex) return true;
-      if (host.endsWith(`.${apex}`)) return true;
-      continue;
-    }
-    if (host === raw) return true;
-  }
-  return false;
-}
-
-function assertProtocol(url: URL, options: SafeFetchOptions): void {
-  const allowed: SafeFetchProtocol[] = options.requireHttps
-    ? ["https:"]
-    : (options.allowedProtocols ?? ["http:", "https:"]);
-  if (!allowed.includes(url.protocol as SafeFetchProtocol)) {
-    throw new SafeFetchError(
-      "SSRF_BLOCKED",
-      `Protocol not allowed: ${url.protocol}`,
-    );
-  }
-}
-
-function assertHostPolicy(url: URL, options: SafeFetchOptions): void {
-  const host = stripBrackets(url.hostname);
-  if (!host) {
-    throw new SafeFetchError("INVALID_URL", "URL hostname is required");
-  }
-  if (host.endsWith(".local") || host.endsWith(".internal") || host === "localhost") {
-    throw new SafeFetchError("SSRF_BLOCKED", `Blocked hostname: ${host}`);
-  }
-  if (isNonCanonicalIpHostname(host)) {
-    throw new SafeFetchError(
-      "SSRF_BLOCKED",
-      `Blocked non-canonical IP hostname: ${host}`,
-    );
-  }
-  if (options.allowHosts && options.allowHosts.length > 0) {
-    if (!hostMatchesAllowlist(host, options.allowHosts)) {
-      throw new SafeFetchError("SSRF_BLOCKED", `Host not in allowlist: ${host}`);
-    }
-  }
-  if (isIP(host) && isBlockedIp(host)) {
-    throw new SafeFetchError("SSRF_BLOCKED", `Blocked address: ${host}`);
-  }
-}
-
-/** Sync scheme/host/literal-IP checks (no DNS). */
-export function assertSafeUrlSync(rawUrl: string, options: SafeFetchOptions = {}): URL {
-  let url: URL;
-  try {
-    url = new URL(rawUrl.trim());
-  } catch (cause) {
-    throw new SafeFetchError("INVALID_URL", `Invalid URL: ${rawUrl}`, { cause });
-  }
-  assertProtocol(url, options);
-  assertHostPolicy(url, options);
-  return url;
-}
-
 async function defaultLookupAll(
   hostname: string,
 ): Promise<Array<{ address: string; family: number }>> {
@@ -232,11 +88,11 @@ export async function assertSafeUrl(
   options: SafeFetchOptions = {},
 ): Promise<{ url: URL; addresses: Array<{ address: string; family: 4 | 6 }> }> {
   const url = assertSafeUrlSync(rawUrl, options);
-  const host = stripBrackets(url.hostname);
+  const host = stripUrlHostnameBrackets(url.hostname);
 
-  if (isIP(host)) {
-    const family = isIP(host) as 4 | 6;
-    return { url, addresses: [{ address: host, family }] };
+  const literalFamily = detectIpFamily(host);
+  if (literalFamily === 4 || literalFamily === 6) {
+    return { url, addresses: [{ address: host, family: literalFamily }] };
   }
 
   const lookupAll = options.lookupAll ?? defaultLookupAll;
@@ -266,33 +122,6 @@ export async function assertSafeUrl(
   }
 
   return { url, addresses };
-}
-
-/**
- * Lightweight sync public-URL check for stored / parsed values.
- * Does not perform DNS — use {@link assertSafeUrl} / {@link safeFetch} before fetching.
- */
-export function isPublicHttpUrl(value: string, options: SafeFetchOptions = {}): boolean {
-  try {
-    assertSafeUrlSync(value, options);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function sanitizeHttpUrl(
-  value: string | null | undefined,
-  options: SafeFetchOptions = {},
-): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    return assertSafeUrlSync(trimmed, options).toString();
-  } catch {
-    return null;
-  }
 }
 
 function headersToRecord(headers?: HeadersInit): Record<string, string> {

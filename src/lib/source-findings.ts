@@ -1,4 +1,4 @@
-import { isPublicHttpUrl as isPublicHttpUrlSafe } from "@/lib/security/safe-fetch";
+import { isPublicHttpUrl as isPublicHttpUrlSafe } from "@/lib/security/safe-url";
 import {
   isUnderstandingFieldId,
   type UnderstandingFieldId,
