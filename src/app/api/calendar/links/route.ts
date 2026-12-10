@@ -87,7 +87,7 @@ export async function POST(request: Request) {
       {
         ok: false,
         code: "internal_error",
-        message: error instanceof Error ? error.message : "Failed to link Outlook meeting.",
+        message: "Could not link this Outlook meeting right now. Please try again.",
       },
       { status: 500 },
     );

@@ -175,7 +175,27 @@ export function OutlookAppointmentLinkPanel({
     );
   }
 
-  if (!inspect) return null;
+  if (!inspect) {
+    if (!error) return null;
+    return (
+      <div className="border-b border-carbon-blue/10 bg-red-50/60 px-4 py-3">
+        <p className="text-[11px] font-semibold text-red-900">
+          Could not check SmartCRM calendar link
+        </p>
+        <p className="mt-0.5 text-[11px] text-red-800">{error}</p>
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => void loadInspection()}
+            className="inline-flex items-center gap-1 border border-carbon-blue/20 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue hover:border-upcycle-orange"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Check again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (inspect.status === "blocked_private") {
     return (
@@ -209,9 +229,15 @@ export function OutlookAppointmentLinkPanel({
     const reconnectHref = buildSmartCrmUrl(
       inspect.reconsentUrl || "/api/auth/m365/login?prompt=consent",
     );
+    const errorHeading =
+      needsAuth || errorCode === "unauthorized"
+        ? "Calendar connection needed"
+        : errorCode === "event_not_found"
+          ? "Meeting not found in Outlook"
+          : "Could not check SmartCRM calendar link";
     return (
       <div className="border-b border-carbon-blue/10 bg-red-50/60 px-4 py-3">
-        <p className="text-[11px] font-semibold text-red-900">Calendar connection needed</p>
+        <p className="text-[11px] font-semibold text-red-900">{errorHeading}</p>
         <p className="mt-0.5 text-[11px] text-red-800">{inspect.message}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {needsAuth ? (

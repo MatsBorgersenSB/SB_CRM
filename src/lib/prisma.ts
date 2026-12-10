@@ -81,6 +81,9 @@ function isClientCurrent(client: PrismaClient | undefined): client is PrismaClie
     "marketFactDecision",
     "marketFactRecord",
     "activity",
+    "activityCalendarBinding",
+    "activityContact",
+    "activityCompany",
   ] as const;
   return required.every((key) => {
     const value = (client as unknown as Record<string, unknown>)[key];

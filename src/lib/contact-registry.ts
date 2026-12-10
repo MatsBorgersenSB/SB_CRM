@@ -646,6 +646,36 @@ function extractNormalizedEmailsFromJson(emails: unknown): string[] {
   return out;
 }
 
+export const CONTACT_EMAIL_LOOKUP_SELECT = {
+  id: true,
+  fullName: true,
+  firstName: true,
+  lastName: true,
+  jobTitle: true,
+  primaryEmail: true,
+  emails: true,
+  companyId: true,
+  company: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      types: true,
+      companyType: true,
+    },
+  },
+} as const satisfies Prisma.ContactSelect;
+
+function resolveLookupCompanyTypes(
+  company: { types?: string[] | null; companyType?: string | null } | null | undefined,
+): string[] {
+  if (!company) return [];
+  if (Array.isArray(company.types) && company.types.length > 0) {
+    return company.types;
+  }
+  return company.companyType?.trim() ? [company.companyType.trim()] : [];
+}
+
 /**
  * Indexed lookup of active contacts by normalized lowercase email addresses.
  * Uses `Contact.primaryEmail` index first, with a narrow fallback for un-backfilled rows
@@ -665,32 +695,13 @@ export async function findContactsByEmails(
   if (normalized.length === 0) return result;
   if (!(await prismaRegistryAvailable())) return result;
 
-  const select = {
-    id: true,
-    fullName: true,
-    firstName: true,
-    lastName: true,
-    jobTitle: true,
-    primaryEmail: true,
-    emails: true,
-    companyId: true,
-    company: {
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        companyTypes: true,
-      },
-    },
-  } as const;
-
   const indexedRows = await withPrismaRetry((prisma) =>
     prisma.contact.findMany({
       where: {
         status: "active",
         primaryEmail: { in: normalized },
       },
-      select,
+      select: CONTACT_EMAIL_LOOKUP_SELECT,
     }),
   );
 
@@ -710,7 +721,7 @@ export async function findContactsByEmails(
       companyId: row.companyId ?? null,
       companyCode: row.company?.code ?? null,
       companyName: row.company?.name ?? null,
-      companyTypes: row.company?.companyTypes ?? [],
+      companyTypes: resolveLookupCompanyTypes(row.company),
     });
   }
 
@@ -724,7 +735,7 @@ export async function findContactsByEmails(
           status: "active",
           primaryEmail: null,
         },
-        select,
+        select: CONTACT_EMAIL_LOOKUP_SELECT,
         take: 1000,
       }),
     );
@@ -746,7 +757,7 @@ export async function findContactsByEmails(
         companyId: row.companyId ?? null,
         companyCode: row.company?.code ?? null,
         companyName: row.company?.name ?? null,
-        companyTypes: row.company?.companyTypes ?? [],
+        companyTypes: resolveLookupCompanyTypes(row.company),
       });
     }
   }

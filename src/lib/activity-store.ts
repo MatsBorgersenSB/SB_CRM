@@ -113,7 +113,7 @@ export const activityRowSelect = {
       company: { select: { id: true, code: true, name: true } },
     },
   },
-} as const;
+} as const satisfies Prisma.ActivitySelect;
 
 const rowSelect = activityRowSelect;
 

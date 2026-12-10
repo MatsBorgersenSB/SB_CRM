@@ -56,7 +56,7 @@ export async function GET(request: Request) {
       {
         status: "error",
         code: "internal_error",
-        message: error instanceof Error ? error.message : "Failed to inspect Outlook meeting.",
+        message: "Could not inspect this Outlook meeting right now. Please try again.",
       },
       { status: 500 },
     );
