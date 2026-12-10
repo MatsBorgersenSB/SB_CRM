@@ -1,8 +1,14 @@
 import { Inngest } from "inngest";
 
 const isProduction = process.env.NODE_ENV === "production";
+const isNextProductionBuild =
+  process.env.NEXT_PHASE === "phase-production-build";
 
-if (isProduction && !process.env.INNGEST_SIGNING_KEY?.trim()) {
+if (
+  isProduction &&
+  !isNextProductionBuild &&
+  !process.env.INNGEST_SIGNING_KEY?.trim()
+) {
   throw new Error(
     "INNGEST_SIGNING_KEY is required in production so /api/inngest cannot skip signature verification.",
   );

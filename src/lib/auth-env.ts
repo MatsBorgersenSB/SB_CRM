@@ -9,6 +9,15 @@ function env(...keys: string[]): string {
 }
 
 /**
+ * True during `next build` page-data / compile phases.
+ * Runtime request handling must still fail closed; build must not crash when
+ * Preview/Production secrets are not injected into the build workers.
+ */
+export function isNextProductionBuild(): boolean {
+  return process.env.NEXT_PHASE === "phase-production-build";
+}
+
+/**
  * Local/dev-only client ID fallback so provider init can run without Vercel env.
  * Never used when NODE_ENV === "production".
  */
@@ -24,7 +33,7 @@ export function getAzureAdClientId(): string {
   );
   if (configured) return configured;
 
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV === "production" && !isNextProductionBuild()) {
     throw new Error(
       "AZURE_AD_CLIENT_ID is required in production (no hardcoded client ID fallback).",
     );
@@ -82,7 +91,7 @@ export function getAzureAdTenantId(): string {
     "SMARTCRM_AZURE_TENANT_ID",
   );
 
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV === "production" && !isNextProductionBuild()) {
     if (!configured || isMultiTenantAlias(configured)) {
       throw new Error(
         "AZURE_AD_TENANT_ID is required in production and must be a single-tenant ID (refusing organizations/common/consumers).",
@@ -91,9 +100,10 @@ export function getAzureAdTenantId(): string {
     return configured;
   }
 
+  if (configured && !isMultiTenantAlias(configured)) return configured;
   if (configured) return configured;
 
-  // Local/dev only — production must pin a single Entra tenant.
+  // Local/dev / build-time only — production runtime must pin a single Entra tenant.
   return "organizations";
 }
 
@@ -106,7 +116,7 @@ export function resolveAuthSecret(): string {
   const configured =
     process.env.NEXTAUTH_SECRET?.trim() || process.env.AUTH_SECRET?.trim();
 
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV === "production" && !isNextProductionBuild()) {
     if (!configured || configured === LOCAL_DEV_AUTH_SECRET) {
       throw new Error(
         "AUTH_SECRET or NEXTAUTH_SECRET is required in production (ephemeral secrets are disabled).",

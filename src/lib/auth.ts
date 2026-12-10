@@ -7,6 +7,7 @@ import {
   getAzureAdClientId,
   getAzureAdClientSecret,
   getAzureAdTenantId,
+  isNextProductionBuild,
   logAuthEnvPresence,
   resolveAuthSecret,
 } from "@/lib/auth-env";
@@ -123,10 +124,10 @@ function resolveAzureIssuer(): string {
     getAzureAdTenantId()
   ).trim();
 
-  if (
-    process.env.NODE_ENV === "production" &&
-    (!tenant || TENANT_ALIASES.has(tenant))
-  ) {
+  const failClosedRuntime =
+    process.env.NODE_ENV === "production" && !isNextProductionBuild();
+
+  if (failClosedRuntime && (!tenant || TENANT_ALIASES.has(tenant))) {
     throw new Error(
       "AZURE_AD_TENANT_ID must be a single-tenant GUID/domain in production (not organizations/common).",
     );
@@ -136,14 +137,14 @@ function resolveAzureIssuer(): string {
     return `https://login.microsoftonline.com/${tenant}/v2.0`;
   }
 
-  if (process.env.NODE_ENV === "production") {
+  if (failClosedRuntime) {
     throw new Error(
       `AZURE_AD_TENANT_ID="${tenant}" is not a valid tenant id or domain.`,
     );
   }
 
   console.warn(
-    `[NextAuth] AZURE_AD_TENANT_ID="${tenant}" is not a valid tenant id or domain; using organizations for local/dev only.`,
+    `[NextAuth] AZURE_AD_TENANT_ID="${tenant}" is not a valid tenant id or domain; using organizations for local/dev/build only.`,
   );
   return "https://login.microsoftonline.com/organizations/v2.0";
 }
