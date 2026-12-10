@@ -1,6 +1,7 @@
 /**
  * SmartCRM read-only MCP server factory.
  * Tools expose Opportunity, Contact, and MarketFactRecord — never write.
+ * Session actors are scoped by RBAC; bearer token is treated as privileged.
  */
 
 import "server-only";
@@ -11,9 +12,14 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { searchKnowledge } from "@/lib/ai/embeddings";
+import {
+  searchKnowledge,
+  type KnowledgeVisibilityScope,
+} from "@/lib/ai/embeddings";
 import { getPrisma } from "@/lib/prisma";
 import { readMarketFacts } from "@/lib/market-facts-data";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import type { EnterpriseRole } from "@/lib/security/rbac";
 
 function jsonText(data: unknown) {
   return {
@@ -26,7 +32,101 @@ function jsonText(data: unknown) {
   };
 }
 
-export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpServer {
+type McpVisibility = {
+  privileged: boolean;
+  /** Pinned owner ids for REP session actors. */
+  ownerIds: string[] | null;
+  knowledge: KnowledgeVisibilityScope;
+};
+
+function visibilityFromAuth(authInfo?: AuthInfo | undefined): McpVisibility {
+  const via = authInfo?.extra?.via;
+  if (via !== "session") {
+    // Shared bearer token — service-level access; optional filters still apply.
+    return {
+      privileged: true,
+      ownerIds: null,
+      knowledge: { privileged: true },
+    };
+  }
+
+  const enterpriseRole = authInfo?.extra?.enterpriseRole as
+    | EnterpriseRole
+    | undefined;
+  const privileged =
+    enterpriseRole === "ADMIN" || enterpriseRole === "MANAGER";
+
+  const userId =
+    typeof authInfo?.clientId === "string" ? authInfo.clientId.trim() : "";
+  const numericRaw = authInfo?.extra?.numericId;
+  const numericId =
+    typeof numericRaw === "number"
+      ? numericRaw
+      : typeof numericRaw === "string" && numericRaw.trim()
+        ? Number(numericRaw)
+        : null;
+
+  const ownerIds = privileged
+    ? null
+    : [
+        ...(userId ? [userId] : []),
+        ...(numericId != null && Number.isFinite(numericId)
+          ? [String(numericId)]
+          : []),
+      ];
+
+  return {
+    privileged,
+    ownerIds,
+    knowledge: {
+      privileged,
+      ownerIds: ownerIds ?? undefined,
+    },
+  };
+}
+
+/** Resolve list owner filter: REPs are pinned; privileged may honour client ownerId. */
+function resolveListOwnerFilter(
+  visibility: McpVisibility,
+  clientOwnerId?: string | null,
+): { ownerId?: string; OR?: Array<{ ownerId: string }> } | Record<string, never> {
+  const client = clientOwnerId?.trim() || "";
+  if (visibility.privileged) {
+    return client ? { ownerId: client } : {};
+  }
+  if (!visibility.ownerIds?.length) {
+    // Match nothing rather than leaking all rows.
+    return { ownerId: "__no_owner_scope__" };
+  }
+  if (visibility.ownerIds.length === 1) {
+    return { ownerId: visibility.ownerIds[0] };
+  }
+  return { OR: visibility.ownerIds.map((ownerId) => ({ ownerId })) };
+}
+
+function actorIdentity(authInfo?: AuthInfo) {
+  const roleRaw = authInfo?.extra?.role;
+  return {
+    userId: typeof authInfo?.clientId === "string" ? authInfo.clientId : "",
+    numericId:
+      typeof authInfo?.extra?.numericId === "number"
+        ? authInfo.extra.numericId
+        : null,
+    role: (typeof roleRaw === "string" ? roleRaw : "engineer") as
+      | "superuser"
+      | "admin"
+      | "commercial"
+      | "engineer"
+      | "client_lead",
+    enterpriseRole:
+      (authInfo?.extra?.enterpriseRole as EnterpriseRole | undefined) ?? "REP",
+  };
+}
+
+export function createSmartcrmMcpServer(authInfo?: AuthInfo | undefined): McpServer {
+  const visibility = visibilityFromAuth(authInfo);
+  const actor = actorIdentity(authInfo);
+
   const server = new McpServer({
     name: "smartcrm",
     version: "0.1.0",
@@ -36,29 +136,41 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
     "list_opportunities",
     {
       description:
-        "Read-only list of Opportunities (canonical deal entity). Never invents rows.",
+        "Read-only list of Opportunities (canonical deal entity). Never invents rows. Scoped to the authenticated actor; optional ownerId/companyId filters.",
       inputSchema: z.object({
         query: z.string().trim().max(200).optional(),
         companyId: z.string().trim().optional(),
+        ownerId: z.string().trim().optional(),
         limit: z.number().int().min(1).max(50).default(20),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ query, companyId, limit }) => {
+    async ({ query, companyId, ownerId, limit }) => {
       const prisma = getPrisma();
       const q = query?.trim();
+      const ownerFilter = resolveListOwnerFilter(visibility, ownerId);
       const rows = await prisma.opportunity.findMany({
         where: {
-          ...(companyId ? { companyId } : {}),
-          ...(q
-            ? {
-                OR: [
-                  { name: { contains: q, mode: "insensitive" } },
-                  { code: { contains: q, mode: "insensitive" } },
-                  { description: { contains: q, mode: "insensitive" } },
-                ],
-              }
-            : {}),
+          AND: [
+            ...(companyId ? [{ companyId }] : []),
+            ...(Object.keys(ownerFilter).length > 0 ? [ownerFilter] : []),
+            ...(q
+              ? [
+                  {
+                    OR: [
+                      { name: { contains: q, mode: "insensitive" as const } },
+                      { code: { contains: q, mode: "insensitive" as const } },
+                      {
+                        description: {
+                          contains: q,
+                          mode: "insensitive" as const,
+                        },
+                      },
+                    ],
+                  },
+                ]
+              : []),
+          ],
         },
         select: {
           id: true,
@@ -85,7 +197,7 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
   server.registerTool(
     "get_opportunity",
     {
-      description: "Read-only Opportunity by id (canonical deal entity).",
+      description: "Read-only Opportunity by id (canonical deal entity). Enforces actor ownership.",
       inputSchema: z.object({
         id: z.string().trim().min(1),
       }),
@@ -115,7 +227,11 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
           updatedAt: true,
         },
       });
-      if (!row) {
+      if (
+        !row ||
+        (!visibility.privileged &&
+          !actorCanAccessResource(actor, row.ownerId))
+      ) {
         return {
           content: [{ type: "text" as const, text: `Opportunity not found: ${id}` }],
           isError: true,
@@ -128,31 +244,44 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
   server.registerTool(
     "list_contacts",
     {
-      description: "Read-only list of Contacts from the Contact Registry.",
+      description:
+        "Read-only list of Contacts from the Contact Registry. Scoped to the authenticated actor; optional ownerId/companyId filters.",
       inputSchema: z.object({
         query: z.string().trim().max(200).optional(),
         companyId: z.string().trim().optional(),
+        ownerId: z.string().trim().optional(),
         limit: z.number().int().min(1).max(50).default(20),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ query, companyId, limit }) => {
+    async ({ query, companyId, ownerId, limit }) => {
       const prisma = getPrisma();
       const q = query?.trim();
+      const ownerFilter = resolveListOwnerFilter(visibility, ownerId);
       const rows = await prisma.contact.findMany({
         where: {
-          ...(companyId ? { companyId } : {}),
-          ...(q
-            ? {
-                OR: [
-                  { fullName: { contains: q, mode: "insensitive" } },
-                  { firstName: { contains: q, mode: "insensitive" } },
-                  { lastName: { contains: q, mode: "insensitive" } },
-                  { primaryEmail: { contains: q, mode: "insensitive" } },
-                  { jobTitle: { contains: q, mode: "insensitive" } },
-                ],
-              }
-            : {}),
+          AND: [
+            ...(companyId ? [{ companyId }] : []),
+            ...(Object.keys(ownerFilter).length > 0 ? [ownerFilter] : []),
+            ...(q
+              ? [
+                  {
+                    OR: [
+                      { fullName: { contains: q, mode: "insensitive" as const } },
+                      { firstName: { contains: q, mode: "insensitive" as const } },
+                      { lastName: { contains: q, mode: "insensitive" as const } },
+                      {
+                        primaryEmail: {
+                          contains: q,
+                          mode: "insensitive" as const,
+                        },
+                      },
+                      { jobTitle: { contains: q, mode: "insensitive" as const } },
+                    ],
+                  },
+                ]
+              : []),
+          ],
         },
         select: {
           id: true,
@@ -162,6 +291,7 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
           jobTitle: true,
           primaryEmail: true,
           companyId: true,
+          ownerId: true,
           status: true,
           city: true,
           country: true,
@@ -177,7 +307,7 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
   server.registerTool(
     "get_contact",
     {
-      description: "Read-only Contact by id from the Contact Registry.",
+      description: "Read-only Contact by id from the Contact Registry. Enforces actor ownership.",
       inputSchema: z.object({
         id: z.string().trim().min(1),
       }),
@@ -196,6 +326,7 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
           emails: true,
           phoneNumbers: true,
           companyId: true,
+          ownerId: true,
           status: true,
           city: true,
           country: true,
@@ -205,7 +336,11 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
           updatedAt: true,
         },
       });
-      if (!row) {
+      if (
+        !row ||
+        (!visibility.privileged &&
+          !actorCanAccessResource(actor, row.ownerId))
+      ) {
         return {
           content: [{ type: "text" as const, text: `Contact not found: ${id}` }],
           isError: true,
@@ -297,7 +432,7 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
     "search_knowledge",
     {
       description:
-        "Read-only semantic search over KnowledgeEmbedding (proposals / market facts). Falls back to keyword search when OPENAI_API_KEY is missing. Never mutates registries.",
+        "Read-only semantic search over KnowledgeEmbedding (proposals / market facts). Falls back to keyword search when OPENAI_API_KEY is missing. Scoped to the authenticated actor; optional opportunityId/companyId filters. Never mutates registries.",
       inputSchema: z.object({
         query: z.string().trim().min(1).max(500),
         limit: z.number().int().min(1).max(50).default(8),
@@ -321,6 +456,7 @@ export function createSmartcrmMcpServer(_authInfo?: AuthInfo | undefined): McpSe
         opportunityId,
         companyId,
         kind,
+        visibility: visibility.knowledge,
       });
       return jsonText({
         mode: result.mode,

@@ -24,9 +24,22 @@ function bearerFromRequest(request: Request): string | null {
   return token || null;
 }
 
+function unauthorizedResponse(): Response {
+  return Response.json(
+    { error: "Unauthorized" },
+    {
+      status: 401,
+      headers: {
+        "WWW-Authenticate": 'Bearer realm="smartcrm-mcp"',
+      },
+    },
+  );
+}
+
 /**
- * Returns AuthInfo on success, or a Response (401/503) on failure.
+ * Returns AuthInfo on success, or a Response (401) on failure.
  * Prefer session when present; otherwise accept MCP_API_TOKEN bearer.
+ * Missing MCP_API_TOKEN is reported as 401 Unauthorized (no config leak).
  */
 export async function authorizeMcpRequest(
   request: Request,
@@ -41,6 +54,8 @@ export async function authorizeMcpRequest(
       extra: {
         email: actor.email,
         role: actor.role,
+        enterpriseRole: actor.enterpriseRole,
+        numericId: actor.numericId,
         via: "session",
       },
     };
@@ -49,34 +64,8 @@ export async function authorizeMcpRequest(
   const secret = process.env.MCP_API_TOKEN?.trim();
   const bearer = bearerFromRequest(request);
 
-  if (!secret) {
-    if (!bearer) {
-      return Response.json(
-        { error: "Authentication required", code: "AUTH_REQUIRED" },
-        {
-          status: 401,
-          headers: {
-            "WWW-Authenticate": 'Bearer realm="smartcrm-mcp"',
-          },
-        },
-      );
-    }
-    return Response.json(
-      { error: "MCP_API_TOKEN is not configured", code: "MCP_AUTH_UNCONFIGURED" },
-      { status: 503 },
-    );
-  }
-
-  if (!bearer || !secretsEqual(bearer, secret)) {
-    return Response.json(
-      { error: "Unauthorized", code: "AUTH_REQUIRED" },
-      {
-        status: 401,
-        headers: {
-          "WWW-Authenticate": 'Bearer realm="smartcrm-mcp"',
-        },
-      },
-    );
+  if (!secret || !bearer || !secretsEqual(bearer, secret)) {
+    return unauthorizedResponse();
   }
 
   return {
@@ -84,6 +73,6 @@ export async function authorizeMcpRequest(
     clientId: "mcp-bearer",
     scopes: ["smartcrm:read"],
     expiresAt: Math.floor(Date.now() / 1000) + 60 * 60,
-    extra: { via: "bearer" },
+    extra: { via: "bearer", privileged: true },
   };
 }

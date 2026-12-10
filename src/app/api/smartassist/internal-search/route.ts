@@ -5,6 +5,7 @@ import { searchKnowledge } from "@/lib/ai/embeddings";
 import {
   requireSessionActor,
   SessionActorError,
+  type SessionActor,
 } from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
@@ -25,13 +26,30 @@ const BodySchema = z.object({
     .optional(),
 });
 
+function visibilityForActor(actor: SessionActor) {
+  const privileged =
+    actor.enterpriseRole === "ADMIN" || actor.enterpriseRole === "MANAGER";
+  if (privileged) {
+    return { privileged: true as const };
+  }
+  return {
+    privileged: false as const,
+    ownerIds: [
+      actor.userId,
+      ...(actor.numericId != null ? [String(actor.numericId)] : []),
+    ],
+  };
+}
+
 /**
  * Semantic knowledge search over KnowledgeEmbedding.
  * Falls back to keyword search when OPENAI_API_KEY is missing.
+ * Scoped to the authenticated session actor's visibility.
  */
 export async function POST(request: Request) {
+  let actor: SessionActor;
   try {
-    await requireSessionActor();
+    actor = await requireSessionActor();
   } catch (error) {
     if (error instanceof SessionActorError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
@@ -61,6 +79,7 @@ export async function POST(request: Request) {
     opportunityId,
     companyId,
     kind,
+    visibility: visibilityForActor(actor),
   });
 
   return NextResponse.json({
