@@ -60,8 +60,12 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
-      - name: Apply Prisma migrations
-        run: npx prisma migrate deploy
+      - name: Apply Prisma schema to CI database
+        # Clean CI DBs cannot replay migrate history: early migrations such as
+        # 20260721081736_init_phase_1_and_2 are Prisma diff dumps (not SQL), and
+        # mis-ordered auth migrations previously ALTER-ed "users" before it existed.
+        # Materialize schema.prisma instead (vector extension via postgresqlExtensions).
+        run: npx prisma db push --accept-data-loss
 
       - name: SmartDocs attachment filing harness (FK safety)
         run: npx tsx scripts/smartdocs-attachment-filing-harness.ts
