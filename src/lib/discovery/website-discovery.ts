@@ -2,7 +2,8 @@ import { normalizeCompanyDomain } from "@/lib/company-domain";
 import { resolveCountry } from "@/lib/geo/country-continent";
 import { lookupAddressOSM } from "@/lib/geo/nominatim";
 import { normalizePhoneNumber } from "@/lib/m365/phone-normalization";
-import { fetchWebsitePages, normalizeWebsiteUrl } from "@/lib/discovery/website-fetch";
+import { fetchWebsitePages } from "@/lib/discovery/website-fetch";
+import { normalizeWebsiteUrl } from "@/lib/discovery/website-url";
 import {
   emptyStructuredGeo,
   enrichStructuredGeo,
@@ -18,6 +19,17 @@ import type {
   WebsiteDiscoveryResult,
 } from "@/lib/discovery/types";
 import type { Company } from "@/types/company";
+import {
+  companyNameFromDomain,
+  isUnusableCompanyTitle,
+} from "@/lib/discovery/website-discovery-prepare";
+
+export {
+  companyNameFromDomain,
+  isUnusableCompanyTitle,
+  prepareDiscoveryForImport,
+  resolveDiscoveryCompanyName,
+} from "@/lib/discovery/website-discovery-prepare";
 
 const EMAIL_PATTERN =
   /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -836,92 +848,6 @@ function inferCompanyName(htmlPages: string[], domain: string): string {
   if (cleaned && !isUnusableCompanyTitle(cleaned)) return cleaned;
 
   return companyNameFromDomain(domain);
-}
-
-/** Reject Apache/directory listings and empty website titles. */
-export function isUnusableCompanyTitle(name: string): boolean {
-  const normalized = name.trim().toLowerCase();
-  if (!normalized) return true;
-  if (/^index of\b/.test(normalized)) return true;
-  if (normalized === "/" || normalized === "home" || normalized === "untitled") return true;
-  if (/^(welcome to|just a moment|access denied|403|404)\b/.test(normalized)) return true;
-  return false;
-}
-
-/** ottem.no → Ottem */
-export function companyNameFromDomain(domain: string): string {
-  const host = normalizeCompanyDomain(domain);
-  const base = (host.split(".")[0] ?? host).trim();
-  if (!base) return "New Company";
-  return base.charAt(0).toUpperCase() + base.slice(1);
-}
-
-/**
- * Prefer a real company name; if discovery returned a website title like "Index of /",
- * fall back to a capitalized domain label (e.g. Ottem).
- */
-export function resolveDiscoveryCompanyName(name: string, domain: string): string {
-  const trimmed = name.trim();
-  if (trimmed && !isUnusableCompanyTitle(trimmed)) return trimmed;
-  return companyNameFromDomain(domain || name);
-}
-
-/** Sanitize discovery payload before persistence (name, domain, phone, geo). Client-safe. */
-export function prepareDiscoveryForImport(
-  discovery: WebsiteDiscoveryResult,
-): WebsiteDiscoveryResult {
-  const domain =
-    normalizeCompanyDomain(discovery.company.domain) ||
-    normalizeCompanyDomain(discovery.company.website) ||
-    normalizeCompanyDomain(discovery.sourceUrl);
-  const name = resolveDiscoveryCompanyName(discovery.company.name, domain);
-  const phone = normalizePhoneNumber(discovery.company.phone);
-
-  const fromFields = enrichStructuredGeo(
-    {
-      streetAddress: discovery.company.streetAddress,
-      postalCode: discovery.company.postalCode,
-      city: discovery.company.city,
-      stateRegion: discovery.company.stateRegion,
-      country: discovery.company.country,
-      countryCode: discovery.company.countryCode,
-      continent: discovery.company.continent,
-    },
-    domain,
-  );
-
-  const fromAddress = parseStructuredGeoAddress(discovery.company.address, domain);
-  const geo = enrichStructuredGeo(
-    {
-      streetAddress: fromFields.streetAddress || fromAddress.streetAddress,
-      postalCode: fromFields.postalCode || fromAddress.postalCode,
-      city: fromFields.city || fromAddress.city,
-      stateRegion: fromFields.stateRegion || fromAddress.stateRegion,
-      country: fromFields.country || fromAddress.country,
-      countryCode: fromFields.countryCode || fromAddress.countryCode,
-      continent: fromFields.continent || fromAddress.continent,
-    },
-    domain,
-  );
-
-  return {
-    ...discovery,
-    company: companyWithGeo(
-      {
-        name,
-        phone,
-        email: discovery.company.email,
-        website: domain || discovery.company.website,
-        address: discovery.company.address || formatStructuredGeoLine(geo),
-        domain,
-        registrationNumber: discovery.company.registrationNumber?.trim() || undefined,
-        vatNumber: discovery.company.vatNumber?.trim() || undefined,
-        industryCode: discovery.company.industryCode?.trim() || undefined,
-        industryDescription: discovery.company.industryDescription?.trim() || undefined,
-      },
-      geo,
-    ),
-  };
 }
 
 const NON_PERSON_NAME_PATTERN =

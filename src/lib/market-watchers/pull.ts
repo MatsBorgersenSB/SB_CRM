@@ -6,7 +6,8 @@ import {
   type AuthoritativeMarketSource,
 } from "@/lib/market-watchers/sources";
 import { extractMarketWatchCandidate } from "@/lib/market-watchers/extract";
-import { isPublicHttpUrl, safeFetch } from "@/lib/security/safe-fetch";
+import { safeFetch } from "@/lib/security/safe-fetch";
+import { isPublicHttpUrl } from "@/lib/security/safe-url";
 
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BYTES = 750_000;

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { discoverWebsite } from "@/lib/discovery/website-discovery";
-import { normalizeWebsiteUrl } from "@/lib/discovery/website-fetch";
+import { normalizeWebsiteUrl } from "@/lib/discovery/website-url";
 import { searchEuropeanRegisters } from "@/lib/integrations/company-registers";
 import { fetchNorwayOfficers } from "@/lib/integrations/company-registers/adapters/norway";
 import { mockGraphSearchResults, searchInternalContext } from "@/lib/smartassist/graphSearch";

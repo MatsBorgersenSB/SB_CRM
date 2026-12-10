@@ -7,8 +7,8 @@ export {
   type NotificationDto,
 } from "@/lib/notifications/notification-service";
 
-export {
-  sendWebhookAlert,
-  type WebhookPlatform,
-  type WebhookDispatchResult,
-} from "@/lib/notifications/webhook-service";
+export { sendWebhookAlert } from "@/lib/notifications/webhook-service";
+export type {
+  WebhookPlatform,
+  WebhookDispatchResult,
+} from "@/lib/notifications/webhook-types";

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { canUploadSmartDocs } from "@/lib/permissions";
-import { SafeFetchError, isPublicHttpUrl, safeFetch } from "@/lib/security/safe-fetch";
+import { SafeFetchError, safeFetch } from "@/lib/security/safe-fetch";
+import { isPublicHttpUrl } from "@/lib/security/safe-url";
 import {
   requireSessionActor,
   SessionActorError,

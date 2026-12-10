@@ -17,7 +17,7 @@ import {
 import {
   prepareDiscoveryForImport,
   resolveDiscoveryCompanyName,
-} from "@/lib/discovery/website-discovery";
+} from "@/lib/discovery/website-discovery-prepare";
 import type { Company } from "@/types/company";
 import { company360Href } from "@/types/company-360";
 import { authUserToAccountOwner, resolveOwnerById } from "@/lib/company-owner";

@@ -3,16 +3,12 @@ import {
   WEBHOOK_ALLOW_HOSTS,
   safeFetch,
 } from "@/lib/security/safe-fetch";
+import type {
+  WebhookDispatchResult,
+  WebhookPlatform,
+} from "@/lib/notifications/webhook-types";
 
-export type WebhookPlatform = "SLACK" | "TEAMS";
-
-export type WebhookDispatchResult = {
-  ok: boolean;
-  platform: WebhookPlatform;
-  event: string;
-  status: number | null;
-  detail: string;
-};
+export type { WebhookDispatchResult, WebhookPlatform } from "@/lib/notifications/webhook-types";
 
 function buildSlackBody(event: string, payload: Record<string, unknown>): unknown {
   const title =

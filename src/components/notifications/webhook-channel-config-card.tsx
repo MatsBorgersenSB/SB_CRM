@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AUTH_ROLE_HEADER } from "@/lib/api-auth";
 import { useAuth } from "@/context/auth-context";
 import { isManagerOrAbove, toEnterpriseRole } from "@/lib/security/rbac";
-import type { WebhookPlatform } from "@/lib/notifications/webhook-service";
+import type { WebhookPlatform } from "@/lib/notifications/webhook-types";
 
 const STORAGE_KEY = "smartcrm.fs015.webhookChannels";
 

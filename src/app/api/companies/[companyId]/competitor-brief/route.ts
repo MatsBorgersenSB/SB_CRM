@@ -9,7 +9,8 @@ import {
   findCompetitorDealOverlap,
 } from "@/lib/competitor-brief";
 import { actorCanAccessResource } from "@/lib/security/rbac";
-import { isPublicHttpUrl, safeFetch } from "@/lib/security/safe-fetch";
+import { safeFetch } from "@/lib/security/safe-fetch";
+import { isPublicHttpUrl } from "@/lib/security/safe-url";
 import {
   requireSessionActor,
   SessionActorError,

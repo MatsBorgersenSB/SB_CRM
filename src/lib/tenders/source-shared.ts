@@ -1,4 +1,5 @@
-import { SafeFetchError, assertSafeUrlSync, safeFetch, sanitizeHttpUrl } from "@/lib/security/safe-fetch";
+import { SafeFetchError, safeFetch } from "@/lib/security/safe-fetch";
+import { assertSafeUrlSync, sanitizeHttpUrl } from "@/lib/security/safe-url";
 import { POSITIVE_KEYWORDS, type TenderSource, type ThermalNoticeInput } from "@/lib/tenders/thermalFilter";
 
 const LANGUAGE_PREFERENCE = [
