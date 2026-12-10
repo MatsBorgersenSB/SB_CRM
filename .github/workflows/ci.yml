@@ -17,7 +17,11 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:15
+        # Must include pgvector — migration 20261210180826_add_knowledge_embeddings
+        # runs CREATE EXTENSION vector and creates vector(1536) / HNSW indexes.
+        # Keep in sync with docker-compose.yml (pgvector/pgvector:pg16).
+        # Quote health-cmd: unquoted `-U postgres` is parsed as a docker flag (exit 125).
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -25,7 +29,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready -U postgres
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
