@@ -12,37 +12,14 @@ import {
 } from "@/lib/auth-env";
 import { authTraceLog, isAuthTraceEnabled } from "@/lib/auth-debug";
 import {
+  loadAuthUserById,
+  resolveOrProvisionAuthUser,
+} from "@/lib/auth-user-provision";
+import {
   SMARTCRM_PRODUCTION_HOST,
   SMARTCRM_PRODUCTION_ORIGIN,
   resolvePublicAppOrigin,
 } from "@/lib/smartcrm-origin";
-
-/** Domains that receive elevated SmartCRM access (not a sign-in allowlist). */
-const STANDARD_BIO_DOMAINS = [
-  "standard.bio",
-  "standardbio.com",
-  "standardbio.no",
-] as const;
-
-function envInternalDomains(): string[] {
-  return (process.env.INTERNAL_DOMAINS ?? "")
-    .split(",")
-    .map((d) => d.trim().toLowerCase().replace(/^@+/, "").replace(/\.+$/, ""))
-    .filter(Boolean);
-}
-
-function privilegedDomains(): string[] {
-  const fromEnv = envInternalDomains();
-  const merged = new Set<string>([...STANDARD_BIO_DOMAINS, ...fromEnv]);
-  return [...merged];
-}
-
-function extractEmailDomain(email: string): string {
-  const trimmed = email.trim().toLowerCase();
-  const at = trimmed.lastIndexOf("@");
-  if (at < 0 || at === trimmed.length - 1) return "";
-  return trimmed.slice(at + 1).replace(/\.+$/, "");
-}
 
 /**
  * Azure AD / Entra often omits `user.email` on first callback.
@@ -67,14 +44,6 @@ function resolveAzureCallbackEmail(
   } catch {
     return "";
   }
-}
-
-function resolveAccessRole(email: string | null | undefined): UserRole {
-  const domain = email ? extractEmailDomain(email) : "";
-  if (domain && privilegedDomains().some((d) => domain === d || domain.endsWith(`.${d}`))) {
-    return "superuser";
-  }
-  return "commercial";
 }
 
 function normalizeAuthBaseUrl(baseUrl: string): string {
@@ -145,22 +114,36 @@ function resolveAzureIssuer(): string {
         `[NextAuth] Issuer tenant segment "${segment}" is not a valid tenant id — falling back to AZURE_AD_TENANT_ID.`,
       );
     } catch {
-      console.warn("[NextAuth] Invalid AUTH_MICROSOFT_ENTRA_ID_ISSUER — using organizations.");
+      console.warn("[NextAuth] Invalid AUTH_MICROSOFT_ENTRA_ID_ISSUER — falling back to AZURE_AD_TENANT_ID.");
     }
   }
 
   const tenant = (
     process.env.AZURE_AD_TENANT_ID ||
-    getAzureAdTenantId() ||
-    "organizations"
+    getAzureAdTenantId()
   ).trim();
+
+  if (
+    process.env.NODE_ENV === "production" &&
+    (!tenant || TENANT_ALIASES.has(tenant))
+  ) {
+    throw new Error(
+      "AZURE_AD_TENANT_ID must be a single-tenant GUID/domain in production (not organizations/common).",
+    );
+  }
 
   if (isValidTenantSegment(tenant)) {
     return `https://login.microsoftonline.com/${tenant}/v2.0`;
   }
 
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      `AZURE_AD_TENANT_ID="${tenant}" is not a valid tenant id or domain.`,
+    );
+  }
+
   console.warn(
-    `[NextAuth] AZURE_AD_TENANT_ID="${tenant}" is not a valid tenant id or domain; using organizations. Single-tenant apps will fail with invalid_client.`,
+    `[NextAuth] AZURE_AD_TENANT_ID="${tenant}" is not a valid tenant id or domain; using organizations for local/dev only.`,
   );
   return "https://login.microsoftonline.com/organizations/v2.0";
 }
@@ -168,8 +151,9 @@ function resolveAzureIssuer(): string {
 const azureClientId = process.env.AZURE_AD_CLIENT_ID?.trim() || getAzureAdClientId();
 const azureClientSecret =
   process.env.AZURE_AD_CLIENT_SECRET?.trim() || getAzureAdClientSecret();
-const azureTenantId =
-  process.env.AZURE_AD_TENANT_ID?.trim() || getAzureAdTenantId() || "organizations";
+const azureTenantId = (
+  process.env.AZURE_AD_TENANT_ID?.trim() || getAzureAdTenantId()
+).trim();
 const azureIssuer = resolveAzureIssuer();
 
 if (typeof window === "undefined") {
@@ -239,13 +223,23 @@ async function azureDiscoveryFetch(
 }
 
 function buildAzureAdProvider() {
+  const isProduction = process.env.NODE_ENV === "production";
   // Never pass undefined — Auth.js treats missing clientId as Configuration error.
-  const clientId = azureClientId || "5423dfce-1efa-4ddf-a567-28c201b5c29f";
+  // Hardcoded client id is local/dev only (auth-env throws in production when unset).
+  const clientId =
+    azureClientId ||
+    (isProduction ? "" : "5423dfce-1efa-4ddf-a567-28c201b5c29f");
   // Secret must stay in env only. Empty string keeps startup alive; sign-in will fail clearly.
   const clientSecret = azureClientSecret || "";
-  const tenantId = azureTenantId || "organizations";
+  const tenantId = azureTenantId;
+  if (isProduction && (!tenantId || TENANT_ALIASES.has(tenantId))) {
+    throw new Error(
+      "AZURE_AD_TENANT_ID must be set to a single tenant in production.",
+    );
+  }
+  const safeTenant = tenantId || "organizations";
   const issuer =
-    azureIssuer || `https://login.microsoftonline.com/${tenantId}/v2.0`;
+    azureIssuer || `https://login.microsoftonline.com/${safeTenant}/v2.0`;
 
   const shared = {
     id: "azure-ad" as const,
@@ -264,37 +258,24 @@ function buildAzureAdProvider() {
     [customFetch]: azureDiscoveryFetch,
   };
 
-  try {
-    const provider = AzureAD({
-      ...shared,
-      clientId,
-      clientSecret,
-      issuer,
-    } as Parameters<typeof AzureAD>[0]);
-    if (!provider) {
-      throw new Error("AzureAD() returned null/undefined");
-    }
-    return provider;
-  } catch (error) {
-    console.error(
-      "[NextAuth] AzureAD provider init failed — using non-throwing fallback provider",
-      error instanceof Error ? error.message : String(error),
-    );
-    return AzureAD({
-      ...shared,
-      clientId,
-      clientSecret: clientSecret || "unset-client-secret",
-      issuer: "https://login.microsoftonline.com/organizations/v2.0",
-    } as Parameters<typeof AzureAD>[0]);
+  const provider = AzureAD({
+    ...shared,
+    clientId: clientId || "missing-client-id",
+    clientSecret: clientSecret || "unset-client-secret",
+    issuer,
+  } as Parameters<typeof AzureAD>[0]);
+  if (!provider) {
+    throw new Error("AzureAD() returned null/undefined");
   }
+  return provider;
 }
 
 /**
  * Top-level Auth.js cookies (Safari / Chrome web app + Office Dialog top-level window).
  * Use SameSite=Lax so WebKit Intelligent Tracking Prevention on macOS/iOS never drops
  * callback-url or session-token across Microsoft OAuth top-level redirects.
- * Cross-site Outlook task-pane iframes receive their session via dialog-bridge
- * (SameSite=None; Partitioned + x-smartcrm-outlook-session header bridge).
+ * Cross-site Outlook task-pane iframes receive their session via single-use dialog-bridge
+ * exchanged into an HttpOnly; Secure; SameSite=None; Partitioned session cookie.
  */
 function buildAuthCookies(): NextAuthConfig["cookies"] {
   const secure =
@@ -348,7 +329,7 @@ export const authOptions: NextAuthConfig = {
   trustHost: true,
   // Must match middleware getToken({ secret }) exactly (including trim).
   secret: resolveAuthSecret(),
-  debug: true,
+  debug: process.env.NODE_ENV !== "production",
   session: {
     strategy: "jwt",
     maxAge: 60 * 60 * 8,
@@ -443,19 +424,62 @@ export const authOptions: NextAuthConfig = {
 
     async signIn({ user, account, profile }) {
       try {
+        if (
+          process.env.NODE_ENV === "production" &&
+          (!azureTenantId || TENANT_ALIASES.has(azureTenantId))
+        ) {
+          console.error("[NextAuth] Refusing sign-in: AZURE_AD_TENANT_ID unset/multi-tenant.");
+          return false;
+        }
+
+        const profileRecord = profile as Record<string, unknown> | null | undefined;
+        const profileTid =
+          typeof profileRecord?.tid === "string" ? profileRecord.tid.trim() : "";
+        if (
+          process.env.NODE_ENV === "production" &&
+          profileTid &&
+          azureTenantId &&
+          profileTid.toLowerCase() !== azureTenantId.toLowerCase()
+        ) {
+          console.error("[NextAuth] Refusing sign-in: tenant mismatch.", {
+            profileTid,
+            azureTenantId,
+          });
+          return false;
+        }
+
+        const email = resolveAzureCallbackEmail(user, profileRecord, null);
+        if (!email) {
+          console.error("[NextAuth] Refusing sign-in: missing email claim.");
+          return false;
+        }
+
+        const profileOid =
+          (typeof profileRecord?.oid === "string" && profileRecord.oid) ||
+          (typeof account?.providerAccountId === "string" && account.providerAccountId) ||
+          null;
+
+        const provisioned = await resolveOrProvisionAuthUser({
+          email,
+          name: user?.name ?? null,
+          azureOid: profileOid,
+        });
+        if (!provisioned) {
+          console.error("[NextAuth] Refusing sign-in: user revoked or unprovisioned.", {
+            email,
+          });
+          return false;
+        }
+
         authTraceLog(
           "[SmartCRM AuthTrace]",
           JSON.stringify({
             step: "callback.signIn",
             at: new Date().toISOString(),
             provider: account?.provider ?? null,
-            userEmail: user?.email ?? null,
-            profileEmail: (profile as { email?: string } | undefined)?.email ?? null,
-            preferredUsername:
-              (profile as { preferred_username?: string } | undefined)?.preferred_username ??
-              null,
-            hasAccessToken: Boolean(account?.access_token),
-            hasIdToken: Boolean(account?.id_token),
+            userEmail: email,
+            userId: provisioned.id,
+            accessRole: provisioned.accessRole,
           }),
         );
         return true;
@@ -469,7 +493,7 @@ export const authOptions: NextAuthConfig = {
             message: error instanceof Error ? error.message : String(error),
           }),
         );
-        return true;
+        return false;
       }
     },
 
@@ -511,13 +535,52 @@ export const authOptions: NextAuthConfig = {
           typeof token.email === "string" ? token.email : null,
         );
 
-        if (email) {
+        if (account || user || trigger === "signIn" || trigger === "update") {
+          if (email) {
+            const provisioned = await resolveOrProvisionAuthUser({
+              email,
+              name:
+                (typeof user?.name === "string" && user.name) ||
+                (typeof token.name === "string" ? token.name : null),
+              azureOid:
+                typeof token.azureOid === "string" ? token.azureOid : null,
+            });
+            if (!provisioned) {
+              // Mark token unusable — session callback will clear elevated role.
+              delete token.userId;
+              delete token.userNumericId;
+              token.accessRole = "engineer";
+              token.email = email;
+            } else {
+              token.userId = provisioned.id;
+              token.userNumericId = provisioned.legacyNumericId ?? undefined;
+              token.email = provisioned.email;
+              token.accessRole = provisioned.accessRole;
+              token.azureOid = provisioned.azureOid ?? token.azureOid;
+              if (provisioned.name) token.name = provisioned.name;
+            }
+          }
+        } else if (typeof token.userId === "string") {
+          // Refresh persisted role so admin changes take effect without re-login.
+          const fresh = await loadAuthUserById(token.userId);
+          if (!fresh) {
+            delete token.userId;
+            delete token.userNumericId;
+            token.accessRole = "engineer";
+          } else {
+            token.accessRole = fresh.accessRole;
+            token.userNumericId = fresh.legacyNumericId ?? undefined;
+            token.email = fresh.email;
+            if (fresh.azureOid) token.azureOid = fresh.azureOid;
+            if (fresh.name) token.name = fresh.name;
+          }
+        } else if (email) {
           token.email = email;
-          if (!token.accessRole || typeof token.accessRole !== "string") {
-            token.accessRole = resolveAccessRole(email);
+          if (!token.accessRole || !isUserRole(String(token.accessRole))) {
+            token.accessRole = "engineer";
           }
         } else if (!token.accessRole) {
-          token.accessRole = "commercial";
+          token.accessRole = "engineer";
         }
 
         if (user?.name && !token.name) token.name = user.name;
@@ -528,7 +591,7 @@ export const authOptions: NextAuthConfig = {
         return token;
       } catch (error) {
         console.error(
-          "[NextAuth DEBUG] jwt callback error — returning token as-is",
+          "[NextAuth DEBUG] jwt callback error — returning least-privilege token",
           error instanceof Error ? error.message : String(error),
         );
         authTraceLog(
@@ -539,6 +602,7 @@ export const authOptions: NextAuthConfig = {
             message: error instanceof Error ? error.message : String(error),
           }),
         );
+        token.accessRole = "engineer";
         return token;
       }
     },
@@ -546,6 +610,9 @@ export const authOptions: NextAuthConfig = {
     async session({ session, token }) {
       try {
         if (session.user) {
+          if (typeof token.userId === "string" && token.userId) {
+            session.user.id = token.userId;
+          }
           session.user.email =
             (token.email as string | undefined) ?? session.user.email ?? null;
           session.user.name =
@@ -553,8 +620,10 @@ export const authOptions: NextAuthConfig = {
           session.user.image = null;
           const role = token.accessRole;
           session.user.role =
-            typeof role === "string" && isUserRole(role) ? role : "commercial";
+            typeof role === "string" && isUserRole(role) ? role : "engineer";
         }
+        session.userNumericId =
+          typeof token.userNumericId === "number" ? token.userNumericId : undefined;
         session.azureTenantId =
           typeof token.azureTenantId === "string" ? token.azureTenantId : azureTenantId;
         session.azureOid =

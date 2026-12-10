@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
-import { auth } from "@/lib/auth";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import {
   deleteMarketFactRecord,
@@ -8,6 +6,10 @@ import {
   readMarketFacts,
   saveMarketFactDecision,
 } from "@/lib/market-facts-data";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function GET() {
   const facts = await readMarketFacts();
@@ -15,7 +17,16 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canUploadSmartDocs(role) && role !== "admin") {
     return NextResponse.json(
       { error: "You cannot confirm market facts with this role" },
@@ -41,8 +52,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const session = await auth().catch(() => null);
-  const decidedBy = session?.user?.email ?? session?.user?.name ?? role;
+  const decidedBy = actor.email || actor.name || role;
 
   try {
     const facts = await saveMarketFactDecision(factId, decision, decidedBy);
@@ -56,7 +66,16 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canUploadSmartDocs(role) && role !== "admin") {
     return NextResponse.json(
       { error: "You cannot delete market facts with this role" },

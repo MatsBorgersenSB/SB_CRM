@@ -3,13 +3,13 @@ import { createUser, readUsers } from "@/lib/users-access-db";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
 import { requireAdminRole } from "@/lib/security/require-admin";
+import { sessionActorToAuditInput } from "@/lib/security/session-actor";
 import type { CreateUserInput } from "@/types/user-access";
 
-export async function GET(request: Request) {
-  const gate = requireAdminRole(request);
+export async function GET() {
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const users = await readUsers();
@@ -17,9 +17,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
-  const { role } = gate;
 
   let body: CreateUserInput;
   try {
@@ -37,7 +36,7 @@ export async function POST(request: Request) {
 
   const user = await createUser(body);
 
-  const actor = resolveAuditActor(request, role);
+  const actor = sessionActorToAuditInput(gate.actor);
   await logAuditEvent({
     ...actor,
     action: "USER_CREATED",

@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { resolveRequestRole } from "@/lib/api-auth";
 import {
   buildCompleteCommitmentPatch,
   resolveCommitmentActivityId,
@@ -10,8 +8,12 @@ import {
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { getServerSharePointServices } from "@/services/sharepoint/factory";
@@ -26,8 +28,16 @@ function isIsoDate(value: string): boolean {
 }
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -69,10 +79,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ activity: existing, mode });
     }
 
-    const session = await auth().catch(() => null);
     const actorLabel =
-      session?.user?.name?.trim() ||
-      session?.user?.email?.trim() ||
+      actor.name?.trim() ||
+      actor.email ||
       undefined;
 
     const patch = buildCompleteCommitmentPatch(existing, {
@@ -84,9 +93,8 @@ export async function POST(request: Request) {
 
     const updated = await activities.update(activityId, patch);
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: mode === "reschedule" ? "COMMITMENT_RESCHEDULED" : "COMMITMENT_COMPLETED",
       entityType: "Activity",
       entityId: activityId,

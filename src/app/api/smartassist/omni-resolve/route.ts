@@ -2,11 +2,25 @@ import { NextResponse } from "next/server";
 import { mockGraphSearchResults, searchInternalContext } from "@/lib/smartassist/graphSearch";
 import { resolveTaskContext } from "@/lib/smartassist/omniOrchestrator";
 import { resolveUserGraphToken } from "@/lib/smartassist/session-graph-token";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import type { GraphSearchResultItem } from "@/lib/smartassist/graphSearch";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   let body: { taskDescription?: unknown; dateLimit?: unknown };
   try {
     body = (await request.json()) as { taskDescription?: unknown; dateLimit?: unknown };

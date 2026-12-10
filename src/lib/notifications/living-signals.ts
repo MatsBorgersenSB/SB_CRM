@@ -1,10 +1,10 @@
 import "server-only";
 
-import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPrisma } from "@/lib/prisma";
 import { toCompanyTrackingId } from "@/lib/prisma-mappers";
 import { pingColleagueAboutAssignment } from "@/lib/m365/colleague-assignment-notify";
+import { getOptionalSessionActor } from "@/lib/security/session-actor";
 import {
   assignmentShouldNotify,
   ownershipNoticeCopy,
@@ -63,50 +63,44 @@ async function findColleague(input: {
 
 async function resolveSessionAssigner(): Promise<{
   id: number | null;
+  actorUserId: string | null;
   title: string | null;
   email: string | null;
 }> {
   let email: string | null = null;
   let name: string | null = null;
   let id: number | null = null;
+  let actorUserId: string | null = null;
 
   try {
-    const session = await auth();
-    email = session?.user?.email?.trim() || null;
-    name = session?.user?.name?.trim() || null;
+    const [session, actor] = await Promise.all([
+      auth().catch(() => null),
+      getOptionalSessionActor().catch(() => null),
+    ]);
+    actorUserId = actor?.userId ?? null;
+    email = actor?.email ?? (session?.user?.email?.trim() || null);
+    name = actor?.name ?? (session?.user?.name?.trim() || null);
+    if (actor?.numericId && actor.numericId > 0) {
+      id = actor.numericId;
+    } else if (typeof session?.userNumericId === "number" && session.userNumericId > 0) {
+      id = session.userNumericId;
+    }
   } catch {
     /* session unavailable outside request context */
   }
 
-  if (!email || !name) {
-    try {
-      const reqHeaders = await headers();
-      const headerEmail = reqHeaders.get("x-sb-user-email")?.trim() || null;
-      const headerName = reqHeaders.get("x-sb-user-name")?.trim() || null;
-      const headerId = Number(reqHeaders.get("x-sb-user-id") ?? "");
-      if (!email && headerEmail && !headerEmail.endsWith("@smartcrm.local")) {
-        email = headerEmail;
-      }
-      if (!name && headerName) {
-        name = headerName;
-      }
-      if (Number.isFinite(headerId) && headerId > 0) {
-        id = headerId;
-      }
-    } catch {
-      /* headers unavailable outside request context */
-    }
-  }
+  // Never fall back to spoofable x-sb-user-* request headers.
 
   try {
     const match = await findColleague({ email, name, id });
     return {
       id: match?.id ?? id,
+      actorUserId,
       title: match?.displayName ?? name,
       email: match?.email ?? email,
     };
   } catch {
-    return { id, title: name, email };
+    return { id, actorUserId, title: name, email };
   }
 }
 
@@ -284,9 +278,10 @@ export async function notifyOwnershipAssigned(input: {
     link,
   });
 
-  if (assignee?.email) {
+  if (assignee?.email && assigner.actorUserId) {
     try {
       await pingColleagueAboutAssignment({
+        userId: assigner.actorUserId,
         assigneeEmail: assignee.email,
         html: copy.html,
         mailSubject: copy.mailSubject,
@@ -437,24 +432,27 @@ export async function notifyColleagueDirectedNote(input: {
     `<p><a href="${openUrl}">Open in SmartCRM</a></p>`,
   ].join("");
 
-  try {
-    await pingColleagueAboutAssignment({
-      assigneeEmail: email,
-      html,
-      mailSubject: title,
-      attachment: hasAttachment
-        ? {
-            name: attachmentName,
-            contentType: input.attachment!.contentType || "application/octet-stream",
-            contentBase64: input.attachment!.contentBase64,
-          }
-        : null,
-    });
-  } catch (error) {
-    console.warn(
-      "[colleague-note] ping failed",
-      error instanceof Error ? error.message : error,
-    );
+  if (assigner.actorUserId) {
+    try {
+      await pingColleagueAboutAssignment({
+        userId: assigner.actorUserId,
+        assigneeEmail: email,
+        html,
+        mailSubject: title,
+        attachment: hasAttachment
+          ? {
+              name: attachmentName,
+              contentType: input.attachment!.contentType || "application/octet-stream",
+              contentBase64: input.attachment!.contentBase64,
+            }
+          : null,
+      });
+    } catch (error) {
+      console.warn(
+        "[colleague-note] ping failed",
+        error instanceof Error ? error.message : error,
+      );
+    }
   }
 }
 

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { m365Error } from "@/lib/m365/api-response";
 import { scheduleOpportunitySharePointFolderProvision } from "@/lib/m365/provision-opportunity-folder";
 import { canCreateOpportunity } from "@/lib/permissions";
@@ -7,8 +6,12 @@ import { getPrisma } from "@/lib/prisma";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 import { getServerSharePointServices } from "@/services/sharepoint/factory";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
@@ -30,8 +33,16 @@ type AddOpportunityBody = {
  * Same portfolio + registry path as the web create flow — no separate store.
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (!canCreateOpportunity(role)) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (!canCreateOpportunity(actor.role)) {
     return m365Error("You do not have permission to create opportunities.", 403);
   }
 
@@ -58,7 +69,6 @@ export async function POST(request: Request) {
     return m365Error("Select at least one Standard Bio offering", 400);
   }
 
-  const actor = resolveAuditActor(request, role);
   const salesValue =
     typeof body.salesValue === "number" && Number.isFinite(body.salesValue)
       ? Math.max(0, body.salesValue)
@@ -86,7 +96,7 @@ export async function POST(request: Request) {
     const deal = await deals.create(dealInput);
 
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "DEAL_CREATED",
       entityType: "Deal",
       entityId: deal.id,

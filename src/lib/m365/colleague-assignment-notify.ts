@@ -5,7 +5,6 @@ import {
   getActiveM365AccessToken,
   graphRequest,
 } from "@/lib/m365-client";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
 
 const GRAPH_USER = "https://graph.microsoft.com/v1.0/users";
 
@@ -21,20 +20,20 @@ export type ColleaguePingAttachment = {
  * Tell a colleague they were assigned work.
  * Teams 1:1 first (where they already collaborate). Outlook mail if Teams cannot send.
  * File attachments go on Outlook mail (Teams chat is text/html only).
+ * Strictly scoped to the initiating user's `userId`.
  */
 export async function pingColleagueAboutAssignment(input: {
+  userId: string;
   assigneeEmail: string;
   html: string;
   mailSubject: string;
   attachment?: ColleaguePingAttachment | null;
 }): Promise<"teams" | "mail" | "teams+mail" | null> {
   const email = input.assigneeEmail.trim().toLowerCase();
-  if (!email.includes("@")) return null;
+  const userId = input.userId.trim();
+  if (!email.includes("@") || !userId) return null;
 
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  const token =
-    (await getActiveM365AccessToken(oid)) ??
-    (oid ? await getActiveM365AccessToken() : null);
+  const token = await getActiveM365AccessToken(userId);
   if (!token?.accessToken) {
     console.warn("[assignment-notify] No M365 token — colleague was not pinged outside SmartCRM");
     return null;

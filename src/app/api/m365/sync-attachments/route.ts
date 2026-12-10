@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { getPrisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
 import {
+  assertM365IntegrationOwnership,
   EML_ATTACHMENT_ID,
   fetchM365MessageAttachmentsDetailed,
   fetchM365MessageMimeSource,
@@ -15,7 +15,7 @@ import {
   ingestEmailAttachmentToCompanySmartDocs,
   ingestEmailAttachmentToSmartDocs,
 } from "@/lib/smartdocs-ingestion";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 import { messageIdVariants, toGraphRestMessageId } from "@/lib/m365/outlook-selection";
 import { resolveOpportunityRelationId } from "@/lib/smartdocs-resolve-opportunity-relation-id";
 import { readProjectById } from "@/lib/project-db";
@@ -74,8 +74,20 @@ async function extractSupportedZipAttachments(
  * and upserts SmartDocs DocumentRecord rows.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -191,9 +203,16 @@ export async function POST(request: Request) {
     }
 
     let integrationId = body.integrationId?.trim() || null;
-    if (!integrationId) {
-      const oid = await getSessionAzureOid();
-      const active = await getActiveM365AccessToken(oid);
+    if (integrationId) {
+      const ownership = await assertM365IntegrationOwnership(integrationId, actor.userId);
+      if (!ownership.ok) {
+        return NextResponse.json(
+          { error: ownership.error },
+          { status: ownership.status },
+        );
+      }
+    } else {
+      const active = await getActiveM365AccessToken(actor.userId);
       integrationId = active?.integrationId ?? null;
     }
     if (!integrationId) {
@@ -229,6 +248,7 @@ export async function POST(request: Request) {
 
       const { files: emailAttachments, skipped } = await fetchM365MessageAttachmentsDetailed({
         integrationId,
+        userId: actor.userId,
         messageId,
       });
       fetchedAttachments += emailAttachments.length;
@@ -279,7 +299,11 @@ export async function POST(request: Request) {
       let emlStored = email.originalMimeStored;
       if (!emlStored && (relationOpportunityId || (companyId && companyName))) {
         try {
-          const originalMime = await fetchM365MessageMimeSource({ integrationId, messageId });
+          const originalMime = await fetchM365MessageMimeSource({
+            integrationId,
+            userId: actor.userId,
+            messageId,
+          });
           if (originalMime) {
             const emlDoc = await fileOne({
               id: EML_ATTACHMENT_ID,

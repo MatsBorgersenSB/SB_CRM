@@ -16,7 +16,8 @@ import {
  * Strict auth guard for application pages. Always strips untrusted identity headers
  * and authenticates strictly via HttpOnly Auth.js session cookies (no header JWE bypass
  * or non-secure salt fallback).
- * Do NOT exempt `/api/teams/bot` here — Bot Framework JWT belongs to Wave 3 [CRIT-03].
+ * `/api/teams/bot` is exempted from NextAuth cookie checks here AFTER header stripping,
+ * because it authenticates callers via Azure Bot Framework Bearer JWT (`src/lib/m365/teams-bot-auth.ts`).
  */
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -44,6 +45,8 @@ export async function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/api/cron") ||
     pathname.startsWith("/api/m365/graph-webhook") ||
+    pathname === "/api/teams/bot" ||
+    pathname.startsWith("/api/teams/bot/") ||
     pathname.startsWith("/api/health") ||
     pathname.startsWith("/api/inngest") ||
     pathname.startsWith("/monitoring") ||

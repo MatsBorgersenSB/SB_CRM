@@ -1,10 +1,13 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
-import { resolveRegistrarAccountOwner } from "@/lib/company-owner-server";
+import { resolveActorAccountOwner } from "@/lib/company-owner-server";
 import { addOutlookContact } from "@/lib/m365/outlook-add-contact";
 import { m365Error } from "@/lib/m365/api-response";
 import { INTERNAL_CONTACT_REFUSED } from "@/lib/internal-colleague";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import type { OutlookContactEnrichment } from "@/lib/m365/outlook-sender-types";
 
@@ -35,8 +38,16 @@ export async function POST(request: Request) {
     return m365Error("Email is required", 400);
   }
 
-  const role = await resolveRequestRole(request);
-  const accountOwner = await resolveRegistrarAccountOwner(request, role);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const accountOwner = await resolveActorAccountOwner(actor);
 
   try {
     const result = await addOutlookContact({

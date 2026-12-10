@@ -28,17 +28,20 @@ class BrowserDealsService
   >
   implements IDealsService
 {
-  constructor(role: UserRole = "superuser") {
+  constructor(role?: UserRole) {
     super("/api/deals", role);
   }
 
   override async update(id: string | number, patch: UpdateDealInput): Promise<Deal> {
+    const headers: HeadersInit = {
+      "Content-Type": "application/json",
+    };
+    if (this.role) {
+      headers[AUTH_ROLE_HEADER] = this.role;
+    }
     const response = await fetch(`/api/deals/${encodeURIComponent(String(id))}`, {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        [AUTH_ROLE_HEADER]: this.role,
-      },
+      headers,
       body: JSON.stringify(patch),
     });
     const body = await readResponseBody(response);
@@ -109,8 +112,9 @@ export type BrowserSharePointServices = {
   >;
 };
 
+/** No client role default — session-backed RBAC is authoritative (HIGH-04). */
 export function createBrowserSharePointServices(
-  role: UserRole = "superuser",
+  role?: UserRole,
 ): BrowserSharePointServices {
   return {
     companies: new HttpSharePointEntityService<
@@ -137,6 +141,6 @@ export const dealsService = sharePointServices.deals;
 export const rawMaterialsService = sharePointServices.rawMaterials;
 export const activitiesService = sharePointServices.activities;
 
-export function getCompaniesService(role: UserRole = "superuser") {
+export function getCompaniesService(role?: UserRole) {
   return createBrowserSharePointServices(role).companies;
 }

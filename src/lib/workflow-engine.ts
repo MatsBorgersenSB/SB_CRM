@@ -162,6 +162,7 @@ export type ExecuteWorkflowResult = {
  */
 export async function executeApprovedWorkflow(
   executionId: string,
+  options?: { userId?: string },
 ): Promise<ExecuteWorkflowResult> {
   const prisma = getPrisma();
 
@@ -184,7 +185,7 @@ export async function executeApprovedWorkflow(
   });
 
   try {
-    const sideEffect = await runSideEffect(approved);
+    const sideEffect = await runSideEffect(approved, options?.userId);
     const executed = await prisma.workflowExecution.update({
       where: { id: executionId },
       data: {
@@ -226,6 +227,7 @@ export async function dismissWorkflowExecution(
 
 async function runSideEffect(
   execution: WorkflowExecution,
+  userId?: string,
 ): Promise<Record<string, unknown>> {
   const payload = asPayload(execution.payload);
   const action = (payload.action ?? {}) as Record<string, unknown>;
@@ -289,10 +291,12 @@ async function runSideEffect(
         companyId: execution.companyId ?? null,
       }).catch(() => null);
 
-      const active = await getActiveM365AccessToken();
-      if (active?.integrationId) {
+      const scopedUserId = userId?.trim();
+      const active = scopedUserId ? await getActiveM365AccessToken(scopedUserId) : null;
+      if (active?.integrationId && scopedUserId) {
         const draft = await createM365DraftEmail({
           integrationId: active.integrationId,
+          userId: scopedUserId,
           toEmail,
           toEmails: associations?.toEmails,
           subject,

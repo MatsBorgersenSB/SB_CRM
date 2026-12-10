@@ -1,19 +1,20 @@
 /**
  * FS-021 — Guarded OpenAI-compatible JSON call. Shared by the SmartAssist
- * extractors that still use chat/completions. Adds exact-match caching, an
- * input-size cap and ledger recording so no site calls the API unmetered.
- *
- * Cost is recorded as null (no verified price table for these models); token
- * counts are still logged. The $ budget gate applies to the Anthropic path.
+ * extractors that still use chat/completions. Routes through the token-economy
+ * budget gate + usage meter with priced models (MED-03).
  */
 
+import { prismaLlmSpendStore } from "./llm-budget-store";
 import {
   ResultCache,
+  attachPersistentSpendStore,
   cacheKey,
+  computeCost,
   estimateTokens,
-  limitsFromEnv,
   usageLedger,
 } from "./token-economy";
+
+attachPersistentSpendStore(prismaLlmSpendStore);
 
 const cache = new ResultCache<string>();
 
@@ -40,8 +41,11 @@ export async function openAiJsonText(request: OpenAiJsonRequest): Promise<string
     return hit;
   }
 
-  if (estimateTokens(request.system + request.user) > limitsFromEnv().maxInputTokens) {
+  const estimatedInput = estimateTokens(request.system + request.user);
+  const gate = await usageLedger.gate(model, estimatedInput);
+  if (!gate.ok) {
     usageLedger.record({ task, model, ...blank, kind: "blocked" });
+    console.warn("[ai/openai-json] blocked", { task, model, reason: gate.reason });
     return null;
   }
 
@@ -65,14 +69,19 @@ export async function openAiJsonText(request: OpenAiJsonRequest): Promise<string
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
-  usageLedger.record({
-    task,
-    model,
+
+  const usage = {
     inputTokens: payload.usage?.prompt_tokens ?? 0,
     outputTokens: payload.usage?.completion_tokens ?? 0,
     cacheWriteTokens: 0,
     cacheReadTokens: 0,
-    costUsd: null,
+  };
+  const costUsd = computeCost(model, usage);
+  usageLedger.record({
+    task,
+    model,
+    ...usage,
+    costUsd,
     kind: "call",
   });
 

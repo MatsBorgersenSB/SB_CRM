@@ -62,4 +62,8 @@ export type EuropeanRegistrySearchOptions = {
   domainHint?: string;
   /** Max results after dedupe. */
   limit?: number;
+  /** Max adapters searched in parallel (default 4). */
+  concurrency?: number;
+  /** Per-adapter soft timeout in ms (default 8000). */
+  adapterTimeoutMs?: number;
 };

@@ -1,9 +1,9 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { resolveRegistrarAccountOwner } from "@/lib/company-owner-server";
 import { m365Error } from "@/lib/m365/api-response";
 import { INTERNAL_CONTACT_REFUSED } from "@/lib/internal-colleague";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import {
   approveRelationshipIntake,
@@ -75,9 +75,18 @@ export async function POST(request: Request) {
     }
 
     if (action === "approve") {
-      const role = await resolveRequestRole(request);
-      const accountOwner = await resolveRegistrarAccountOwner(request, role);
+      let actor;
+      try {
+        actor = await requireSessionActor();
+      } catch (error) {
+        if (error instanceof SessionActorError) {
+          return m365Error(error.message, error.status === 403 ? 403 : 401);
+        }
+        throw error;
+      }
+      const accountOwner = await resolveRegistrarAccountOwner(request, actor.role);
       const result = await approveRelationshipIntake({
+        userId: actor.userId,
         email,
         firstName: body.firstName?.trim() ?? "",
         lastName: body.lastName?.trim() ?? "",

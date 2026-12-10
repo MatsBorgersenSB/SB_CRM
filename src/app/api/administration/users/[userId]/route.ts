@@ -11,15 +11,15 @@ import {
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
 import { requireAdminRole } from "@/lib/security/require-admin";
+import { sessionActorToAuditInput } from "@/lib/security/session-actor";
 import type { UpdateUserInput } from "@/types/user-access";
 
 type RouteContext = { params: Promise<{ userId: string }> };
 
-export async function GET(request: Request, context: RouteContext) {
-  const gate = requireAdminRole(request);
+export async function GET(_request: Request, context: RouteContext) {
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const { userId } = await context.params;
@@ -37,9 +37,8 @@ export async function GET(request: Request, context: RouteContext) {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
-  const { role } = gate;
 
   const { userId } = await context.params;
   const id = Number.parseInt(userId, 10);
@@ -54,7 +53,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const actor = resolveAuditActor(request, role);
+  const actor = sessionActorToAuditInput(gate.actor);
 
   if (body.action === "disable") {
     const user = await disableUser(id);
@@ -107,9 +106,8 @@ export async function PATCH(request: Request, context: RouteContext) {
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
-  const { role } = gate;
 
   const { userId } = await context.params;
   const id = Number.parseInt(userId, 10);
@@ -141,7 +139,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  const actor = resolveAuditActor(request, role);
+  const actor = sessionActorToAuditInput(gate.actor);
   await logAuditEvent({
     ...actor,
     action: "USER_UPDATED",

@@ -1,22 +1,55 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { canDeleteSmartDoc, canUploadSmartDocs } from "@/lib/permissions";
+import { getPrisma } from "@/lib/prisma";
 import { deleteSmartDoc } from "@/lib/smartdoc-delete";
 import { patchSmartDocOptionalLinks } from "@/lib/smartdoc-optional-links";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+  type SessionActor,
+} from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
+
+async function forbidIfOwnedDocInaccessible(
+  actor: SessionActor,
+  documentId: string,
+) {
+  const doc = await getPrisma().documentRecord.findUnique({
+    where: { id: documentId },
+    include: {
+      opportunity: { select: { ownerId: true } },
+      company: { select: { ownerId: true } },
+    },
+  });
+  const ownerId = doc?.opportunity?.ownerId ?? doc?.company?.ownerId ?? null;
+  if (ownerId != null && ownerId !== "" && !actorCanAccessResource(actor, ownerId)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  return null;
+}
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ documentId: string }> },
 ) {
   const { documentId } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
 
   if (!canUploadSmartDocs(role) && role !== "admin") {
     return sharePointErrorResponse(
@@ -41,15 +74,17 @@ export async function PATCH(
     );
   }
 
+  const denied = await forbidIfOwnedDocInaccessible(actor, decoded);
+  if (denied) return denied;
+
   try {
     const document = await patchSmartDocOptionalLinks(decoded, {
       LinkedDealId: body.LinkedDealId,
       LinkedProjectId: body.LinkedProjectId,
     });
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "SMARTDOC_LINKS_UPDATED",
       entityType: "SmartDoc",
       entityId: decoded,
@@ -80,7 +115,16 @@ export async function DELETE(
   { params }: { params: Promise<{ documentId: string }> },
 ) {
   const { documentId } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
 
   if (!canDeleteSmartDoc(role)) {
     return sharePointErrorResponse(
@@ -93,12 +137,14 @@ export async function DELETE(
     return NextResponse.json({ error: "Document id is required" }, { status: 400 });
   }
 
+  const denied = await forbidIfOwnedDocInaccessible(actor, decoded);
+  if (denied) return denied;
+
   try {
     const deleted = await deleteSmartDoc(decoded);
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "SMARTDOC_DELETED",
       entityType: "SmartDoc",
       entityId: deleted.documentId,

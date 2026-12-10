@@ -5,6 +5,7 @@ import {
   generateOutlookDeepLink,
   outlookDraftComposeHref,
 } from "@/lib/m365-client";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 import {
   logCreatedMailRecord,
   resolveCreatedMailAssociations,
@@ -41,6 +42,19 @@ function htmlToPlain(html: string): string {
  * Outlook calendar holds, and prepares an Outlook draft with interactive slot links.
  */
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
   try {
     const body = (await request.json()) as {
       activityInput: CreateActivityInput;
@@ -77,7 +91,7 @@ export async function POST(request: Request) {
       process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
       new URL(request.url).origin;
 
-    const organizerAuth = await resolveOrganizerAccessToken();
+    const organizerAuth = await resolveOrganizerAccessToken({ userId: actor.userId });
 
     const preparedSlots: MeetingSlotOption[] = [];
     for (let idx = 0; idx < rawSlots.length; idx += 1) {
@@ -151,6 +165,7 @@ export async function POST(request: Request) {
       try {
         graphDraft = await createM365DraftEmail({
           integrationId: organizerAuth.integrationId,
+          userId: actor.userId,
           toEmail: primaryRecipient,
           toEmails: associations?.toEmails.length ? associations.toEmails : attendeeEmails,
           ccEmails: associations?.ccEmails,

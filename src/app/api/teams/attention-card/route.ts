@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { buildTeamsAttentionCard } from "@/lib/m365/teams-attention-card";
 import { postAdaptiveCardToTeamsChannel } from "@/lib/m365/teams-attention-post";
-import { resolveAuditActor } from "@/lib/security/audit-logger";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 import {
   listTeamsChannelBindings,
 } from "@/lib/teams-channel-binding";
@@ -33,8 +32,18 @@ export async function GET(request: Request) {
  * Requires ChannelMessage.Send on the signed-in M365 session.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  resolveAuditActor(request, role);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
 
   let body: Record<string, unknown> = {};
   try {
@@ -75,6 +84,7 @@ export async function POST(request: Request) {
         channelId: target.channelId,
       });
       const posted = await postAdaptiveCardToTeamsChannel({
+        userId: actor.userId,
         teamId: target.teamId,
         channelId: target.channelId,
         card: cardResult.card,

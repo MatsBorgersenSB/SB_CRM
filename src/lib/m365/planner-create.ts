@@ -4,28 +4,27 @@ import {
   getActiveM365AccessToken,
   graphRequest,
 } from "@/lib/m365-client";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
 
 type TodoList = { id?: string; displayName?: string; wellknownListName?: string };
 type TodoTask = { id?: string; title?: string; webUrl?: string };
 
 /**
  * Create a Microsoft To Do task (surfaces in Planner / tasks.office.com for the user).
+ * Strictly scoped to `input.userId` (never falls back to another user's M365 token).
  * Returns the task web URL when Graph succeeds.
  */
 export async function createPlannerEligibleTask(input: {
+  userId: string;
   title: string;
   body?: string;
   dueDate?: string | null;
   openUrl?: string | null;
 }): Promise<{ taskId: string; webUrl: string | null } | null> {
   const title = input.title.trim();
-  if (!title) return null;
+  const userId = input.userId.trim();
+  if (!title || !userId) return null;
 
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  const token =
-    (await getActiveM365AccessToken(oid)) ??
-    (oid ? await getActiveM365AccessToken() : null);
+  const token = await getActiveM365AccessToken(userId);
   if (!token?.accessToken) {
     console.warn("[planner-create] No M365 token — task not created");
     return null;

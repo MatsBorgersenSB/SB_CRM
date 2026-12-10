@@ -1,8 +1,22 @@
 import { NextResponse } from "next/server";
 import { discoverWebsite } from "@/lib/discovery/website-discovery";
 import { readLiveCompanies } from "@/lib/prisma-data";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   let body: { url?: string };
 
   try {

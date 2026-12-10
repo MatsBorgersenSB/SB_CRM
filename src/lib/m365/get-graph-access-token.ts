@@ -3,7 +3,7 @@ import {
   getAllActiveM365AccessTokens,
   type ActiveM365AccessTokenCandidate,
 } from "@/lib/m365-client";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
+import { getOptionalSessionActor } from "@/lib/security/session-actor";
 
 const SHAREPOINT_REQUIRED_ANY_SCOPES = ["Sites.ReadWrite.All", "Files.ReadWrite.All"];
 
@@ -19,7 +19,7 @@ export class GraphAccessTokenError extends Error {
   }
 }
 
-/** Detect SharePoint/Graph 403 accessDenied errors that may succeed under another authorized org token. */
+/** Detect SharePoint/Graph 403 accessDenied errors. */
 export function isGraphAccessDeniedError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
   return (
@@ -32,7 +32,7 @@ export function isGraphAccessDeniedError(error: unknown): boolean {
 
 export type SharePointTokenCandidate = {
   accessToken: string;
-  source: "env" | "user" | "org";
+  source: "env" | "user";
   integrationId?: string;
 };
 
@@ -83,11 +83,12 @@ export async function runWithSharePointTokenCandidates<T>(
 /**
  * Execute a SharePoint Graph operation trying:
  * 1. MICROSOFT_GRAPH_ACCESS_TOKEN (optional app/daemon token)
- * 2. Signed-in user's active M365 OAuth token (preferred)
- * 3. Other active org M365 OAuth tokens (skipping any 403 accessDenied accounts)
+ * 2. Signed-in user's own active M365 OAuth token(s) strictly scoped to `userId`
+ * Never falls back to another colleague's delegated M365 token.
  */
 export async function withSharePointGraphToken<T>(
   operation: (accessToken: string) => Promise<T>,
+  options?: { userId?: string },
 ): Promise<T> {
   const candidates: SharePointTokenCandidate[] = [];
   const envToken = process.env.MICROSOFT_GRAPH_ACCESS_TOKEN?.trim();
@@ -95,33 +96,37 @@ export async function withSharePointGraphToken<T>(
     candidates.push({ accessToken: envToken, source: "env" });
   }
 
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  const scoped: ActiveM365AccessTokenCandidate[] = await getAllActiveM365AccessTokens({
-    preferredUserObjectId: oid,
-    requiredAnyScopes: SHAREPOINT_REQUIRED_ANY_SCOPES,
-  });
+  const userId =
+    options?.userId?.trim() ||
+    (await getOptionalSessionActor().catch(() => null))?.userId ||
+    undefined;
 
-  const seenIds = new Set<string>();
-  for (const row of scoped) {
-    seenIds.add(row.integrationId);
-    candidates.push({
-      accessToken: row.accessToken,
-      source: row.isPreferredUser ? "user" : "org",
-      integrationId: row.integrationId,
+  if (userId) {
+    const scoped: ActiveM365AccessTokenCandidate[] = await getAllActiveM365AccessTokens({
+      userId,
+      requiredAnyScopes: SHAREPOINT_REQUIRED_ANY_SCOPES,
     });
-  }
 
-  if (scoped.length === 0) {
-    const anyActive = await getAllActiveM365AccessTokens({
-      preferredUserObjectId: oid,
-    });
-    for (const row of anyActive) {
-      if (seenIds.has(row.integrationId)) continue;
+    const seenIds = new Set<string>();
+    for (const row of scoped) {
+      seenIds.add(row.integrationId);
       candidates.push({
         accessToken: row.accessToken,
-        source: row.isPreferredUser ? "user" : "org",
+        source: "user",
         integrationId: row.integrationId,
       });
+    }
+
+    if (scoped.length === 0) {
+      const anyActive = await getAllActiveM365AccessTokens({ userId });
+      for (const row of anyActive) {
+        if (seenIds.has(row.integrationId)) continue;
+        candidates.push({
+          accessToken: row.accessToken,
+          source: "user",
+          integrationId: row.integrationId,
+        });
+      }
     }
   }
 
@@ -133,9 +138,9 @@ export async function withSharePointGraphToken<T>(
 
 export type GraphAccessTokenDeps = {
   envToken?: string;
-  getSessionOid: () => Promise<string | undefined>;
+  getSessionUserId: () => Promise<string | undefined>;
   getActiveToken: (
-    userObjectId?: string,
+    userId: string,
     options?: { requiredAnyScopes?: string[] },
   ) => Promise<{ accessToken: string; integrationId: string } | null>;
 };
@@ -146,42 +151,37 @@ export async function resolveGraphAccessTokenWithDeps(
   const envToken = deps.envToken?.trim();
   if (envToken) return envToken;
 
-  const oid = await deps.getSessionOid().catch(() => undefined);
-
-  if (oid) {
-    const userScoped = await deps.getActiveToken(oid, {
-      requiredAnyScopes: SHAREPOINT_REQUIRED_ANY_SCOPES,
-    });
-    if (userScoped?.accessToken) return userScoped.accessToken;
+  const userId = (await deps.getSessionUserId().catch(() => undefined))?.trim();
+  if (!userId) {
+    throw new GraphAccessTokenError();
   }
 
-  const orgScoped = await deps.getActiveToken(undefined, {
+  const userScoped = await deps.getActiveToken(userId, {
     requiredAnyScopes: SHAREPOINT_REQUIRED_ANY_SCOPES,
   });
-  if (orgScoped?.accessToken) return orgScoped.accessToken;
+  if (userScoped?.accessToken) return userScoped.accessToken;
 
-  if (oid) {
-    const userAny = await deps.getActiveToken(oid);
-    if (userAny?.accessToken) return userAny.accessToken;
-  }
-
-  const orgAny = await deps.getActiveToken();
-  if (orgAny?.accessToken) return orgAny.accessToken;
+  const userAny = await deps.getActiveToken(userId);
+  if (userAny?.accessToken) return userAny.accessToken;
 
   throw new GraphAccessTokenError();
 }
 
 /**
- * Resolve a Graph access token for shared SharePoint operations
+ * Resolve a Graph access token for SharePoint operations
  * (folder provisioning, SmartDoc upload/delete/read, column sync).
  * Prefers MICROSOFT_GRAPH_ACCESS_TOKEN (app/daemon), then the signed-in
- * user's M365 OAuth integration, then any active org integration.
+ * user's own M365 OAuth integration (never another user's integration).
  */
-export async function getGraphAccessToken(): Promise<string> {
+export async function getGraphAccessToken(userId?: string): Promise<string> {
   return resolveGraphAccessTokenWithDeps({
     envToken: process.env.MICROSOFT_GRAPH_ACCESS_TOKEN,
-    getSessionOid: () => getSessionAzureOid(),
-    getActiveToken: (userObjectId, options) =>
-      getActiveM365AccessToken(userObjectId, options),
+    getSessionUserId: async () => {
+      if (userId?.trim()) return userId.trim();
+      const actor = await getOptionalSessionActor();
+      return actor?.userId;
+    },
+    getActiveToken: (scopedUserId, options) =>
+      getActiveM365AccessToken(scopedUserId, options),
   });
 }

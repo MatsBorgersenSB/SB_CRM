@@ -1,17 +1,26 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { canUploadSmartDocs } from "@/lib/permissions";
+import { SafeFetchError, isPublicHttpUrl, safeFetch } from "@/lib/security/safe-fetch";
 import {
-  extractSourceFindingPreview,
-  isPublicHttpUrl,
-} from "@/lib/source-findings";
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
+import { extractSourceFindingPreview } from "@/lib/source-findings";
 
 const FETCH_MS = 8000;
 const MAX_BYTES = 750_000;
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (!canUploadSmartDocs(role) && role !== "admin") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (!canUploadSmartDocs(actor.role) && actor.role !== "admin") {
     return NextResponse.json(
       { error: "You cannot add findings with this role" },
       { status: 403 },
@@ -28,29 +37,35 @@ export async function POST(request: Request) {
   }
 
   try {
-    const response = await fetch(url, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(FETCH_MS),
+    const result = await safeFetch(url, {
+      timeoutMs: FETCH_MS,
+      maxBytes: MAX_BYTES,
+      overflow: "truncate",
+      maxRedirects: 3,
       headers: {
         Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
         "User-Agent": "SmartCRM-findings/1.0",
       },
     });
-    if (!response.ok) {
+    if (!result.response.ok) {
       return NextResponse.json({
         title: hostnameOf(url),
         claims: fallbackClaims(
-          `The page returned ${response.status}. The link is saved — add what you learned next to it.`,
+          `The page returned ${result.response.status}. The link is saved — add what you learned next to it.`,
         ),
       });
     }
 
-    const buffer = await response.arrayBuffer();
-    const bytes = buffer.byteLength > MAX_BYTES ? buffer.slice(0, MAX_BYTES) : buffer;
-    const html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    const html = new TextDecoder("utf-8", { fatal: false }).decode(result.body);
     const preview = extractSourceFindingPreview(html, url);
     return NextResponse.json(preview);
   } catch (error) {
+    if (error instanceof SafeFetchError && error.code === "SSRF_BLOCKED") {
+      return NextResponse.json(
+        { error: "Paste a public http(s) URL — not an internal address" },
+        { status: 400 },
+      );
+    }
     console.warn(
       "[findings] read failed:",
       error instanceof Error ? error.message : error,

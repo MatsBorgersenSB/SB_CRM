@@ -1,33 +1,37 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import {
   buildEmailThreadSummary,
   purgeEmailFromSmartCrm,
   readEmailsForOpportunity,
-  resolveOpportunityId,
 } from "@/lib/email-intelligence-data";
+import { requireOpportunityAccess } from "@/lib/security/opportunity-access";
+import { requireSessionActorResponse } from "@/lib/security/session-actor";
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
+
   const { id: opportunityKey } = await params;
 
   try {
-    const opportunityId = await resolveOpportunityId(opportunityKey);
-    if (!opportunityId) {
+    const access = await requireOpportunityAccess(actor, opportunityKey);
+    if (access.error) {
       return NextResponse.json(
         {
-          error: "Opportunity not found",
+          error: access.error.message,
           opportunityKey,
           emails: [],
           threads: [],
         },
-        { status: 404 },
+        { status: access.error.status },
       );
     }
 
-    const emails = await readEmailsForOpportunity(opportunityId);
+    const emails = await readEmailsForOpportunity(access.opportunityId);
     const byConversation = new Map<string, typeof emails>();
     for (const email of emails) {
       const list = byConversation.get(email.conversationId) ?? [];
@@ -42,7 +46,7 @@ export async function GET(
     }));
 
     return NextResponse.json({
-      opportunityId,
+      opportunityId: access.opportunityId,
       emails,
       threads,
     });
@@ -68,14 +72,25 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { id: opportunityKey } = await params;
-  const role = getRequestRole(request);
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
 
-  if (role === "client_lead") {
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { id: opportunityKey } = await params;
+
   try {
+    const access = await requireOpportunityAccess(actor, opportunityKey);
+    if (access.error) {
+      return NextResponse.json(
+        { error: access.error.message },
+        { status: access.error.status },
+      );
+    }
+
     const body = (await request.json().catch(() => ({}))) as {
       emailId?: string;
       action?: string;
@@ -85,7 +100,7 @@ export async function DELETE(
       return NextResponse.json({ error: "emailId is required" }, { status: 400 });
     }
 
-    const purged = await purgeEmailFromSmartCrm(opportunityKey, emailId);
+    const purged = await purgeEmailFromSmartCrm(access.opportunityId, emailId);
     if (!purged) {
       return NextResponse.json({ error: "Email not found" }, { status: 404 });
     }

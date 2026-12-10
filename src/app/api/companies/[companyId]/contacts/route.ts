@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
-import { resolveRegistrarAccountOwner } from "@/lib/company-owner-server";
+import { ownerIdFromPerson } from "@/lib/company-owner";
+import { resolveActorAccountOwner } from "@/lib/company-owner-server";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { getServerSharePointServices } from "@/services/sharepoint/factory";
@@ -15,8 +20,17 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ companyId: string }> },
 ) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden("Insufficient role to create contacts"),
     );
@@ -24,23 +38,26 @@ export async function POST(
 
   const { companyId } = await params;
   const body = (await request.json()) as CreateContactInput;
-  const contactOwner = await resolveRegistrarAccountOwner(
-    request,
-    role,
-    body.ContactOwner,
-  );
 
   try {
-    const { contacts } = getServerSharePointServices();
+    const { companies, contacts } = getServerSharePointServices();
+    const company = await companies.getById(companyId).catch(() => null);
+    if (!company) {
+      return NextResponse.json({ error: "Company not found" }, { status: 404 });
+    }
+    if (!actorCanAccessResource(actor, ownerIdFromPerson(company.AccountOwner))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const contactOwner = await resolveActorAccountOwner(actor, body.ContactOwner);
     const contact = await contacts.create({
       ...body,
       ContactOwner: contactOwner,
       Company: { CompanyID: companyId },
     });
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "CONTACT_CREATED",
       entityType: "Contact",
       entityId: contact.ContactID,

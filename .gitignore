@@ -63,8 +63,17 @@ node_modules/
 
 # Local database dumps — live data and credentials
 /backup_neon.js
-/neon_backup.json
-/neon_backup.sql
+backup_neon.js
+neon_backup.*
+
+# Scratch / local tooling output
+tmp-*
+*-output.txt
+tsc-result.txt
+tmp-sql.sql
+project-structure.txt
+brief.json
+company.json
 
 # Office lock files
 ~$*

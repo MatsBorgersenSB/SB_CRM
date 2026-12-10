@@ -1,4 +1,5 @@
 import { getContinentByCountryCode } from "@/lib/geo/continent-mapper";
+import { outboundUserAgent } from "@/lib/outbound-user-agent";
 
 export type OsmLookupResult = {
   streetAddress: string;
@@ -10,7 +11,7 @@ export type OsmLookupResult = {
   continent: string;
 };
 
-const USER_AGENT = "SmartCRM-StandardBio/1.0 (mats.borgersen@standard.bio)";
+const USER_AGENT = outboundUserAgent();
 
 function pickCity(address: Record<string, unknown> | undefined): string {
   const candidates = [

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRequestRole, resolveRequestRole } from "@/lib/api-auth";
 import {
   captureOutlookMessageForContact,
   setConversationLinksForContact,
@@ -16,6 +15,7 @@ import { findPrismaContactByIdOrEmail } from "@/lib/resolve-contact-route";
 import { prismaLiveCompanyWhere, prismaLiveOpportunityWhere } from "@/lib/demo-seed-markers";
 import { readOutlookMessagesFromGraph } from "@/lib/m365/outlook-selected-message-graph";
 import { toGraphRestMessageId } from "@/lib/m365/outlook-selection";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 type LinkOption = {
   id: string;
@@ -32,8 +32,16 @@ type LinkOption = {
  * Omit opportunity/project to capture relationship mail onto the contact.
  */
 export async function GET(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -255,8 +263,19 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -315,6 +334,7 @@ export async function PATCH(request: Request) {
         contactId,
         conversationId,
         seedMessage,
+        { userId: actor.userId },
       );
       if (!captured.captured) {
         return NextResponse.json(
@@ -353,7 +373,7 @@ export async function PATCH(request: Request) {
         opportunityId,
         projectId,
       },
-      seedMessage ? { seedMessage } : undefined,
+      { userId: actor.userId, ...(seedMessage ? { seedMessage } : {}) },
     );
 
     if (result.updated === 0) {
@@ -385,8 +405,19 @@ export async function PATCH(request: Request) {
  * POST { contactId, opportunityId?, projectId?, messages: [{ conversationId, message }] }
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -432,6 +463,7 @@ export async function POST(request: Request) {
               alternateItemId: row.message?.alternateItemId,
               internetMessageId: row.message?.internetMessageId,
             })),
+            actor.userId,
           )
         : [];
     const hydratedByRequest = new Map(
@@ -518,7 +550,7 @@ export async function POST(request: Request) {
             ...(opportunityId !== undefined ? { opportunityId } : {}),
             ...(projectId !== undefined ? { projectId } : {}),
           },
-          { seedMessage },
+          { userId: actor.userId, seedMessage },
         );
         if (result.updated > 0) saved += 1;
         else failed += 1;
@@ -529,6 +561,7 @@ export async function POST(request: Request) {
         targetContactId,
         conversationId,
         seedMessage,
+        { userId: actor.userId },
       );
       if (captured.captured) saved += 1;
       else failed += 1;

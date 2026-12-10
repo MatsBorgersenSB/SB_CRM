@@ -1,32 +1,39 @@
 import type { UnifiedEuropeanCompany } from "@/lib/integrations/company-registers/types";
+import { outboundUserAgent } from "@/lib/outbound-user-agent";
+import { SafeFetchError, safeFetch } from "@/lib/security/safe-fetch";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
-const USER_AGENT = "SmartCRM-StandardBio/1.0 (mats.borgersen@standard.bio)";
+const MAX_BODY_BYTES = 2_000_000;
+const USER_AGENT = outboundUserAgent();
 
 export async function fetchRegistryJson<T>(
   url: string,
   init: RequestInit & { timeoutMs?: number } = {},
 ): Promise<T | null> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = init;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, method, body, ...rest } = init;
+  void rest;
 
   try {
-    const response = await fetch(url, {
-      ...rest,
-      signal: controller.signal,
+    const result = await safeFetch(url, {
+      method: typeof method === "string" ? method : undefined,
+      body: body ?? null,
       headers: {
         Accept: "application/json",
         "User-Agent": USER_AGENT,
-        ...(headers ?? {}),
+        ...(headers as Record<string, string> | undefined),
       },
+      timeoutMs,
+      maxBytes: MAX_BODY_BYTES,
+      overflow: "reject",
+      maxRedirects: 3,
+      requireHttps: true,
     });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
+    if (!result.response.ok) return null;
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(result.body);
+    return JSON.parse(text) as T;
+  } catch (error) {
+    if (error instanceof SafeFetchError) return null;
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -34,26 +41,28 @@ export async function fetchRegistryText(
   url: string,
   init: RequestInit & { timeoutMs?: number } = {},
 ): Promise<string | null> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = init;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, method, body, ...rest } = init;
+  void rest;
 
   try {
-    const response = await fetch(url, {
-      ...rest,
-      signal: controller.signal,
+    const result = await safeFetch(url, {
+      method: typeof method === "string" ? method : undefined,
+      body: body ?? null,
       headers: {
         Accept: "text/html,application/xhtml+xml",
         "User-Agent": USER_AGENT,
-        ...(headers ?? {}),
+        ...(headers as Record<string, string> | undefined),
       },
+      timeoutMs,
+      maxBytes: MAX_BODY_BYTES,
+      overflow: "reject",
+      maxRedirects: 3,
+      requireHttps: true,
     });
-    if (!response.ok) return null;
-    return await response.text();
+    if (!result.response.ok) return null;
+    return new TextDecoder("utf-8", { fatal: false }).decode(result.body);
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -57,6 +57,11 @@ export function AuthProvider({
   }, [base, override]);
 
   const setRole = useCallback((role: UserRole) => {
+    // Client role overrides are a local-dev convenience only — never in production.
+    if (process.env.NODE_ENV === "production") {
+      console.warn("[auth] Ignoring client setRole() in production");
+      return;
+    }
     setOverride((current) => ({
       role,
       companyId: role === "client_lead" ? current.companyId : undefined,

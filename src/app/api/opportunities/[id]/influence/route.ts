@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
+import { requireOpportunityAccess } from "@/lib/security/opportunity-access";
+import { requireSessionActorResponse } from "@/lib/security/session-actor";
 import type { InfluenceLevel, SentimentStance } from "@/generated/prisma";
 
 const INFLUENCE_LEVELS: InfluenceLevel[] = ["high", "medium", "low", "unknown"];
@@ -92,16 +93,21 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { id: opportunityId } = await params;
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
+
+  const { id: opportunityKey } = await params;
 
   try {
-    const opportunity = await prisma.opportunity.findUnique({
-      where: { id: opportunityId },
-      select: { id: true },
-    });
-    if (!opportunity) {
-      return NextResponse.json({ error: "Opportunity not found" }, { status: 404 });
+    const access = await requireOpportunityAccess(actor, opportunityKey);
+    if (access.error) {
+      return NextResponse.json(
+        { error: access.error.message },
+        { status: access.error.status },
+      );
     }
+    const opportunityId = access.opportunityId;
 
     const profiles = await prisma.stakeholderInfluenceProfile.findMany({
       where: { opportunityId },
@@ -134,14 +140,26 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { id: opportunityId } = await params;
-  const role = getRequestRole(request);
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
 
-  if (role === "client_lead") {
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { id: opportunityKey } = await params;
+
   try {
+    const access = await requireOpportunityAccess(actor, opportunityKey);
+    if (access.error) {
+      return NextResponse.json(
+        { error: access.error.message },
+        { status: access.error.status },
+      );
+    }
+    const opportunityId = access.opportunityId;
+
     const body = (await request.json()) as {
       contactId?: string;
       influenceLevel?: unknown;
@@ -151,14 +169,6 @@ export async function PATCH(
 
     if (!body.contactId || typeof body.contactId !== "string") {
       return NextResponse.json({ error: "contactId is required" }, { status: 400 });
-    }
-
-    const opportunity = await prisma.opportunity.findUnique({
-      where: { id: opportunityId },
-      select: { id: true },
-    });
-    if (!opportunity) {
-      return NextResponse.json({ error: "Opportunity not found" }, { status: 404 });
     }
 
     const contact = await prisma.contact.findUnique({

@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import {
   clearConversationHandled,
   markConversationHandled,
 } from "@/lib/email-intelligence-data";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 type Params = { params: Promise<{ conversationId: string }> };
 
@@ -18,12 +21,26 @@ function failure(label: string, error: unknown) {
   );
 }
 
-/** Mark a conversation "no reply needed". A newer message brings the ask back. */
-export async function POST(request: Request, { params }: Params) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+async function requireNonClientActor() {
+  const actor = await requireSessionActor();
+  if (actor.role === "client_lead") {
+    return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }
+  return { actor };
+}
+
+/** Mark a conversation "no reply needed". A newer message brings the ask back. */
+export async function POST(_request: Request, { params }: Params) {
+  try {
+    const gate = await requireNonClientActor();
+    if ("error" in gate) return gate.error;
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { conversationId } = await params;
   try {
     const handledAt = await markConversationHandled(conversationId);
@@ -34,11 +51,17 @@ export async function POST(request: Request, { params }: Params) {
 }
 
 /** Undo "no reply needed". */
-export async function DELETE(request: Request, { params }: Params) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+export async function DELETE(_request: Request, { params }: Params) {
+  try {
+    const gate = await requireNonClientActor();
+    if ("error" in gate) return gate.error;
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
   }
+
   const { conversationId } = await params;
   try {
     await clearConversationHandled(conversationId);

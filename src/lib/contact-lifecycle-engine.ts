@@ -32,6 +32,12 @@ export function normalizeEmploymentStatus(
   return contact.EmploymentStatus ?? "Active";
 }
 
+export function isFormerEmployeeContact(
+  contact: Pick<Contact, "EmploymentStatus" | "IsSuspicious" | "IsArchived">,
+): boolean {
+  return (contact.EmploymentStatus ?? normalizeEmploymentStatus(contact)) === "Former Employee";
+}
+
 export function buildCurrentCareerEntry(
   contact: Contact,
   company: Pick<Company, "CompanyID" | "Title">,

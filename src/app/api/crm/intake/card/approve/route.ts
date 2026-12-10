@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { Prisma } from "@/generated/prisma";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { ownerIdFromPerson } from "@/lib/company-owner";
-import { resolveRegistrarAccountOwner } from "@/lib/company-owner-server";
+import { resolveActorAccountOwner } from "@/lib/company-owner-server";
 import { canCreateCompany } from "@/lib/permissions";
 import { allocateNextCompanyCode } from "@/lib/data/companies";
 import { normalizePhoneNumber } from "@/lib/m365/phone-normalization";
@@ -272,7 +275,16 @@ async function runApproval(
 }
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canCreateCompany(role)) {
     return NextResponse.json(
       { error: "Insufficient role to approve business card intake" },
@@ -325,7 +337,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const accountOwner = await resolveRegistrarAccountOwner(request, role);
+  const accountOwner = await resolveActorAccountOwner(actor);
   const ownerId = ownerIdFromPerson(accountOwner);
 
   try {
@@ -335,7 +347,7 @@ export async function POST(request: Request) {
       contact: parsedContact,
       evidenceUrl,
       ownerId,
-      authorId: ownerId ?? `role:${role}`,
+      authorId: ownerId ?? actor.userId,
     });
     return NextResponse.json({ status: "created", ...result }, { status: 201 });
   } catch (error) {

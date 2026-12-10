@@ -1,19 +1,30 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { extractMeetingInsights } from "@/lib/ai/meeting-intelligence";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 /**
  * POST /api/ai/meeting-summary
  * Body: { rawNotes, opportunityId?, entityId? }
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -39,9 +50,8 @@ export async function POST(request: Request) {
       body.entityId?.trim() ||
       "meeting-notes";
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "MEETING_ANALYZED",
       entityType: "Meeting",
       entityId,

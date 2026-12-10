@@ -523,8 +523,22 @@ export async function getLiveActivityById(activityId: string) {
 }
 
 export async function readLiveCommercialPackages() {
-  const packages = await readJsonCommercialPackages();
+  try {
+    const { listCommercialPackages } = await import("@/lib/commercial-packages-db");
+    const fromPrisma = await listCommercialPackages();
+    if (fromPrisma.length > 0) {
+      const portfolio = await readLivePortfolio();
+      if (portfolio.source === "json") return fromPrisma;
+      const dealIds = new Set(portfolio.pipelines.map((pipeline) => pipeline.id));
+      return fromPrisma.filter((pkg) => dealIds.has(pkg.DealId));
+    }
+  } catch {
+    // Fall through to JSON only when Prisma is empty/unavailable in non-prod.
+  }
 
+  if (!shouldFallbackToJsonPortfolio()) return [];
+
+  const packages = await readJsonCommercialPackages();
   const portfolio = await readLivePortfolio();
   if (portfolio.source === "json") return packages;
   const dealIds = new Set(portfolio.pipelines.map((pipeline) => pipeline.id));
@@ -541,6 +555,14 @@ export async function readLiveOutlookEvidence() {
 }
 
 export async function readLiveInventory(): Promise<InventoryDb> {
+  try {
+    const { readRawMaterialInventory } = await import("@/lib/raw-materials-db");
+    const fromPrisma = await readRawMaterialInventory();
+    if (fromPrisma.ledger.length > 0) return fromPrisma;
+  } catch {
+    // Fall through to empty / JSON seed only when Prisma is empty/unavailable.
+  }
+
   if (!shouldFallbackToJsonPortfolio()) return emptyInventory;
   return readJsonInventory();
 }

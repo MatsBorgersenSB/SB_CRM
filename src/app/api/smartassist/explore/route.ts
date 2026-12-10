@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
 import { runExplore } from "@/lib/smartassist/explore/run.server";
 import { resolveUserGraphToken } from "@/lib/smartassist/session-graph-token";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 /** Registers, a website crawl and Graph search in one call; give it room. */
@@ -13,9 +16,14 @@ export const maxDuration = 60;
  * Reads only; nothing is created until the user approves an import.
  */
 export async function POST(request: Request) {
-  const session = await auth().catch(() => null);
-  if (!session?.user && process.env.NODE_ENV !== "development") {
-    return NextResponse.json({ success: false, error: "AUTH_REQUIRED" }, { status: 401 });
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ success: false, error: "AUTH_REQUIRED" }, { status: error.status });
+    }
+    throw error;
   }
 
   let body: { question?: unknown; websiteHint?: unknown };
@@ -33,7 +41,7 @@ export async function POST(request: Request) {
     typeof body.websiteHint === "string" && body.websiteHint.trim() ? body.websiteHint.trim().slice(0, 300) : null;
 
   const graphToken = await resolveUserGraphToken(request).catch(() => null);
-  const askedBy = session?.user?.email?.trim() || session?.azureOid?.trim() || "development";
+  const askedBy = actor.email || actor.azureOid || actor.userId;
 
   try {
     const outcome = await runExplore({ question, websiteHint, graphToken, askedBy });

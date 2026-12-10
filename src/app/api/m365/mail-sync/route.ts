@@ -1,41 +1,39 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
 import { getPrisma } from "@/lib/prisma";
 import { syncMailDeltaForIntegration } from "@/lib/m365/mail-delta-ingest";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 /**
  * Manual mailbox sync for the signed-in user's M365 Connect integration.
  * POST /api/m365/mail-sync
+ * Strictly scoped to `actor.userId` (no unscoped fallback).
  */
 export async function POST() {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
   }
 
   const prisma = getPrisma();
-  const oid = session.azureOid?.trim() || null;
 
-  const integration = await prisma.externalIntegration.findFirst({
+  const target = await prisma.externalIntegration.findFirst({
     where: {
       provider: "m365_graph",
       status: "active",
-      ...(oid ? { userObjectId: oid } : {}),
+      userId: actor.userId,
     },
     orderBy: { updatedAt: "desc" },
     select: { id: true },
   });
 
-  const fallback =
-    !integration && !oid
-      ? await prisma.externalIntegration.findFirst({
-          where: { provider: "m365_graph", status: "active" },
-          orderBy: { updatedAt: "desc" },
-          select: { id: true },
-        })
-      : null;
-
-  const target = integration ?? fallback;
   if (!target) {
     return NextResponse.json(
       {

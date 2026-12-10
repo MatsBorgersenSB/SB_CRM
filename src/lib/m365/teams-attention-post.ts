@@ -4,13 +4,13 @@ import {
   getActiveM365AccessToken,
   graphRequest,
 } from "@/lib/m365-client";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
 
 /**
  * Post an Adaptive Card to a Teams channel (FS-018 Phase 4 weekly attention loop).
- * Uses the signed-in user's delegated ChannelMessage.Send token.
+ * Uses the signed-in user's delegated ChannelMessage.Send token (strictly scoped to `userId`).
  */
 export async function postAdaptiveCardToTeamsChannel(input: {
+  userId: string;
   teamId: string;
   channelId: string;
   card: Record<string, unknown>;
@@ -18,12 +18,10 @@ export async function postAdaptiveCardToTeamsChannel(input: {
 }): Promise<{ messageId: string } | null> {
   const teamId = input.teamId.trim();
   const channelId = input.channelId.trim();
-  if (!teamId || !channelId) return null;
+  const userId = input.userId.trim();
+  if (!teamId || !channelId || !userId) return null;
 
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  const token =
-    (await getActiveM365AccessToken(oid)) ??
-    (oid ? await getActiveM365AccessToken() : null);
+  const token = await getActiveM365AccessToken(userId);
   if (!token?.accessToken) {
     console.warn("[teams-attention-post] No M365 token — card not posted");
     return null;

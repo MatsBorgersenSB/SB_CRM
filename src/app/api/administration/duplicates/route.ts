@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
  * GET /api/administration/duplicates?focus=Antec&entity=all|company|contact
  */
 export async function GET(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const url = new URL(request.url);

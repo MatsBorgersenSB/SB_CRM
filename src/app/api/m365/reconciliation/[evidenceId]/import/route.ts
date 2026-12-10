@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { executeReconciliationImport } from "@/lib/outlook-reconciliation-actions";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import type { ReconciliationImportMode } from "@/types/outlook-reconciliation";
 
 type RouteContext = { params: Promise<{ evidenceId: string }> };
@@ -12,6 +16,16 @@ const VALID_MODES: ReconciliationImportMode[] = [
 ];
 
 export async function POST(request: Request, context: RouteContext) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { evidenceId } = await context.params;
 
   let body: { mode?: ReconciliationImportMode };

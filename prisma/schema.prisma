@@ -1261,3 +1261,70 @@ model M365OAuthState {
   @@index([expiresAt])
   @@map("m365_oauth_states")
 }
+
+// ==========================================
+// HIGH-04: Durable raw materials + commercial packages (replaces /tmp/pipeline-db.json)
+// ==========================================
+
+model RawMaterial {
+  id                  Int      @id @default(autoincrement())
+  materialId          String   @unique
+  title               String
+  location            String
+  materialType        String
+  capacityUtilization Float
+  currentTelemetry    String
+  flowVelocity        String
+  criticalStatus      String
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([location])
+  @@map("raw_materials")
+}
+
+/// Singleton metrics snapshot for the inventory strip (id fixed to "global").
+model RawMaterialMetrics {
+  id        String   @id @default("global")
+  metrics   Json
+  updatedAt DateTime @updatedAt
+
+  @@map("raw_material_metrics")
+}
+
+model CommercialPackage {
+  id              Int       @id @default(autoincrement())
+  packageId       String    @unique
+  documentSetId   String
+  dealId          String
+  clientName      String?
+  kind            String
+  status          String
+  title           String
+  parentPackageId String?
+  recipient       String?
+  sentAt          DateTime?
+  acceptedAt      DateTime?
+  createdBy       String?
+  members         Json      @default("[]")
+  summary         String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([dealId])
+  @@index([kind])
+  @@map("commercial_packages")
+}
+
+// ==========================================
+// MED-03: Persistent LLM budget spend (survives serverless cold starts)
+// ==========================================
+
+model LlmBudgetSpend {
+  /// Period key: "day:YYYY-MM-DD" or "month:YYYY-MM" (UTC).
+  periodKey String   @id
+  spendUsd  Float    @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("llm_budget_spend")
+}

@@ -5,6 +5,10 @@ import {
   exportContentType,
   exportFilename,
 } from "@/lib/research-report-export";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import type { ResearchReportExportFormat } from "@/types/research-report";
 
 const VALID_FORMATS: ResearchReportExportFormat[] = ["docx", "pdf", "sharepoint"];
@@ -13,6 +17,16 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { id } = await context.params;
   const { searchParams } = new URL(request.url);
   const format = (searchParams.get("format") ?? "pdf") as ResearchReportExportFormat;

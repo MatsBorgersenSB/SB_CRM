@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
 import { importExploration } from "@/lib/smartassist/explore/import";
 import { markExplorationImported } from "@/lib/smartassist/explore/run.server";
 import type { ExploreImportRequest } from "@/lib/smartassist/explore/types";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +15,14 @@ export const dynamic = "force-dynamic";
  * Creates the company and the people the user ticked. The user chose the relationship type.
  */
 export async function POST(request: Request) {
-  const session = await auth().catch(() => null);
-  if (!session?.user && process.env.NODE_ENV !== "development") {
-    return NextResponse.json({ success: false, error: "AUTH_REQUIRED" }, { status: 401 });
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ success: false, error: "AUTH_REQUIRED" }, { status: error.status });
+    }
+    throw error;
   }
 
   let body: Partial<ExploreImportRequest> & { explorationId?: unknown };
@@ -36,7 +44,7 @@ export async function POST(request: Request) {
         selectedPeopleIds: Array.isArray(body.selectedPeopleIds) ? body.selectedPeopleIds.map(String) : [],
         accountOwner: body.accountOwner ?? null,
       },
-      { email: session?.user?.email ?? null, name: session?.user?.name ?? null },
+      { email: actor.email, name: actor.name },
     );
     await markExplorationImported(
       typeof body.explorationId === "string" ? body.explorationId : null,

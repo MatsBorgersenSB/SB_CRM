@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import {
   createProject,
   readProjects,
   type CreateProjectInput,
 } from "@/lib/project-db";
 import { canCreateProject } from "@/lib/permissions";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function GET() {
   try {
@@ -26,11 +29,19 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (!canCreateProject(role)) {
+  if (!canCreateProject(actor.role)) {
     return NextResponse.json(
-      { error: `Role "${role}" cannot create projects` },
+      { error: `Role "${actor.role}" cannot create projects` },
       { status: 403 },
     );
   }

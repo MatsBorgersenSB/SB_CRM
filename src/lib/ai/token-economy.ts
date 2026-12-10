@@ -1,13 +1,14 @@
 /**
- * FS-021 — Token economy. Pure, dependency-free helpers that keep LLM spend
- * at a minimum: price table, cost maths, budget gate, exact-match result
- * cache and usage ledger. No I/O; callers (llm-client) wire it to the model.
+ * FS-021 — Token economy. Price table, cost maths, budget gate, exact-match
+ * result cache and usage ledger. Spend totals persist via optional LlmSpendStore
+ * (Postgres) so serverless instances share LLM_DAILY/MONTHLY_BUDGET_USD.
  *
- * Prices: USD per million tokens, Anthropic list prices (Oct 2026).
- * A model missing from the table is refused at the gate (never guessed).
+ * Prices: USD per million tokens. Anthropic list prices (Oct 2026) + OpenAI
+ * gpt-4o / gpt-4o-mini (for the openai-json path).
  */
 
 import { createHash } from "node:crypto";
+import type { LlmSpendStore } from "./llm-budget-store";
 
 export type ModelPrice = {
   inPerM: number;
@@ -58,6 +59,23 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     minCacheTokens: 512,
     rejectsSampling: true,
   },
+  // OpenAI chat/completions path (openai-json.ts) — list prices USD / MTok.
+  "gpt-4o-mini": {
+    inPerM: 0.15,
+    outPerM: 0.6,
+    cacheWritePerM: 0.15,
+    cacheReadPerM: 0.075,
+    minCacheTokens: Number.MAX_SAFE_INTEGER,
+    rejectsSampling: false,
+  },
+  "gpt-4o": {
+    inPerM: 2.5,
+    outPerM: 10,
+    cacheWritePerM: 2.5,
+    cacheReadPerM: 1.25,
+    minCacheTokens: Number.MAX_SAFE_INTEGER,
+    rejectsSampling: false,
+  },
 };
 
 export function priceFor(model: string): ModelPrice | null {
@@ -106,7 +124,6 @@ export function canCachePrefix(model: string, prefixTokens: number): boolean {
 }
 
 // ---------------------------------------------------------------- cache
-// (usageLedger singleton is exported at the bottom of this file)
 
 export function cacheKey(...parts: Array<string | number | null | undefined>): string {
   const hash = createHash("sha256");
@@ -202,24 +219,50 @@ export function limitsFromEnv(env: Record<string, string | undefined> = process.
 export type GateDecision = { ok: true } | { ok: false; reason: string };
 
 /**
- * In-memory ledger (per server instance). Spend persistence across restarts
- * is a follow-up (needs a Prisma table); the gate is therefore a safety net
- * per instance, not an accounting system of record.
+ * Usage ledger with optional durable spend store (MED-03).
+ * In-memory entries cover same-instance accounting; Postgres rollups cover
+ * cross-instance / cold-start budgets when a spend store resolves.
  */
 export class UsageLedger {
   private entries: LedgerEntry[] = [];
+  private persistQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly limits: () => BudgetLimits = limitsFromEnv,
     private readonly now: () => number = Date.now,
     private readonly maxEntries = 5000,
+    private readonly resolveSpendStore: () => LlmSpendStore | null = () => null,
   ) {}
 
   record(entry: Omit<LedgerEntry, "at">): void {
-    this.entries.push({ ...entry, at: this.now() });
+    const at = this.now();
+    this.entries.push({ ...entry, at });
     if (this.entries.length > this.maxEntries) {
       this.entries.splice(0, this.entries.length - this.maxEntries);
     }
+
+    const store = this.resolveSpendStore();
+    if (
+      store &&
+      entry.kind === "call" &&
+      typeof entry.costUsd === "number" &&
+      entry.costUsd > 0
+    ) {
+      const cost = entry.costUsd;
+      this.persistQueue = this.persistQueue
+        .then(() => store.addSpend(cost, at))
+        .catch((error) => {
+          console.warn(
+            "[token-economy] spend persist failed",
+            error instanceof Error ? error.message : error,
+          );
+        });
+    }
+  }
+
+  /** Await pending Postgres increments (tests / shutdown). */
+  async flush(): Promise<void> {
+    await this.persistQueue;
   }
 
   spentSince(sinceMs: number): number {
@@ -229,18 +272,38 @@ export class UsageLedger {
     );
   }
 
-  /** Decide whether a call may be made. Unknown models are refused. */
-  gate(model: string, estimatedInputTokens: number): GateDecision {
+  /**
+   * Decide whether a call may be made. Unknown models are refused.
+   * When a spend store is configured, daily/monthly caps use durable totals
+   * (max of in-memory + Postgres) so cold starts cannot reset the budget.
+   */
+  async gate(model: string, estimatedInputTokens: number): Promise<GateDecision> {
     if (!priceFor(model)) return { ok: false, reason: `unpriced model: ${model}` };
     const limits = this.limits();
     if (estimatedInputTokens > limits.maxInputTokens) {
       return { ok: false, reason: "input exceeds token cap" };
     }
+
+    await this.flush();
+
     const now = this.now();
-    if (this.spentSince(now - 24 * 60 * 60 * 1000) >= limits.dailyUsd) {
+    let daySpend = this.spentSince(now - 24 * 60 * 60 * 1000);
+    let monthSpend = this.spentSince(now - 30 * 24 * 60 * 60 * 1000);
+
+    const store = this.resolveSpendStore();
+    if (store) {
+      const [storedDay, storedMonth] = await Promise.all([
+        store.daySpend(now),
+        store.monthSpend(now),
+      ]);
+      daySpend = Math.max(daySpend, storedDay);
+      monthSpend = Math.max(monthSpend, storedMonth);
+    }
+
+    if (daySpend >= limits.dailyUsd) {
       return { ok: false, reason: "daily budget reached" };
     }
-    if (this.spentSince(now - 30 * 24 * 60 * 60 * 1000) >= limits.monthlyUsd) {
+    if (monthSpend >= limits.monthlyUsd) {
       return { ok: false, reason: "monthly budget reached" };
     }
     return { ok: true };
@@ -266,5 +329,17 @@ export class UsageLedger {
   }
 }
 
-/** Process-wide ledger (per server instance). */
-export const usageLedger = new UsageLedger();
+let processSpendStore: LlmSpendStore | null = null;
+
+/** Process-wide ledger. Persistence attached via `attachPersistentSpendStore`. */
+export const usageLedger = new UsageLedger(
+  limitsFromEnv,
+  Date.now,
+  5000,
+  () => processSpendStore,
+);
+
+/** Wire Postgres spend store onto the process ledger (llm / openai entrypoints). */
+export function attachPersistentSpendStore(store: LlmSpendStore): void {
+  processSpendStore = store;
+}

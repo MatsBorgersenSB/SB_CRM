@@ -1,3 +1,9 @@
+import {
+  SafeFetchError,
+  WEBHOOK_ALLOW_HOSTS,
+  safeFetch,
+} from "@/lib/security/safe-fetch";
+
 export type WebhookPlatform = "SLACK" | "TEAMS";
 
 export type WebhookDispatchResult = {
@@ -100,27 +106,39 @@ export async function sendWebhookAlert(
       : buildTeamsBody(event, payload);
 
   try {
-    const response = await fetch(url, {
+    const result = await safeFetch(url, {
       method: "POST",
+      requireHttps: true,
+      allowHosts: [...WEBHOOK_ALLOW_HOSTS],
+      timeoutMs: 8_000,
+      maxBytes: 8_000,
+      overflow: "truncate",
+      maxRedirects: 3,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 
-    const detail = await response.text().catch(() => "");
+    const detail = new TextDecoder("utf-8", { fatal: false }).decode(result.body);
     return {
-      ok: response.ok,
+      ok: result.response.ok,
       platform,
       event,
-      status: response.status,
-      detail: detail.slice(0, 500) || (response.ok ? "Dispatched" : "Webhook rejected"),
+      status: result.response.status,
+      detail: detail.slice(0, 500) || (result.response.ok ? "Dispatched" : "Webhook rejected"),
     };
   } catch (error) {
+    const detail =
+      error instanceof SafeFetchError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : "Webhook request failed";
     return {
       ok: false,
       platform,
       event,
       status: null,
-      detail: error instanceof Error ? error.message : "Webhook request failed",
+      detail,
     };
   }
 }

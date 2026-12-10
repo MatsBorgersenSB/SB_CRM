@@ -12,6 +12,8 @@ import {
   PhoneActionMenu,
 } from "@/components/relationship/relationship-links";
 import { SmartCRMIcon } from "@/components/ui/smartcrm-icon";
+import { FormerEmployeeBadge } from "@/components/contacts/former-employee-badge";
+import { isFormerEmployeeContact } from "@/lib/contact-lifecycle-engine";
 import type { Activity } from "@/types/activity";
 
 type ContactDirectoryListProps = {
@@ -49,9 +51,12 @@ function ContactDirectoryRow({
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-sm font-semibold text-carbon-blue group-hover:text-upcycle-orange">
+            <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-carbon-blue group-hover:text-upcycle-orange">
               <SmartCRMIcon name="contact" size="sm" />
               {displayName}
+              {isFormerEmployeeContact(contact) ? (
+                <FormerEmployeeBadge variant="compact" companyName={companyName} />
+              ) : null}
             </p>
             <p className="mt-0.5 text-[12px] text-carbon-blue/50">
               {contact.JobTitle || contact.Role}

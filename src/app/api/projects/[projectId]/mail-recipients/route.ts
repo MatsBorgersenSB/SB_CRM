@@ -12,6 +12,10 @@ import {
 } from "@/lib/project-relationship-utils";
 import { findCompanyByProjectRef } from "@/lib/project-stakeholder-contacts";
 import { readLiveCompanies } from "@/lib/prisma-data";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { getContactDisplayName } from "@/types/contact";
 import { INTERNAL_ORGANIZATION_ID } from "@/types/project-relationships";
 
@@ -24,6 +28,16 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { projectId } = await params;
   const project = await readProjectById(projectId);
   if (!project) {

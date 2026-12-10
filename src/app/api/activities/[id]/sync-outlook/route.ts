@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { refreshLinkedActivity } from "@/lib/calendar-linking-service";
 import { getVerifiedSessionUser } from "@/lib/m365/session-graph-user";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /**
  * POST /api/activities/[id]/sync-outlook
@@ -13,6 +17,23 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  try {
+    await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        {
+          linked: false,
+          refreshed: false,
+          errorCode: "unauthorized",
+          errorMessage: error.message,
+        },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
   const user = await getVerifiedSessionUser(request);
   if (!user) {
     return NextResponse.json(

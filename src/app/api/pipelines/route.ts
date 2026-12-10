@@ -1,23 +1,9 @@
-import { NextResponse } from "next/server";
-import {
-  parsePageRequest,
-  sharePointErrorResponse,
-} from "@/services/sharepoint/server/api-utils";
-import { getServerSharePointServices } from "@/services/sharepoint/factory";
+import { listDealsResponse } from "@/lib/opportunity-deal-service";
+import { requireSessionActorResponse } from "@/lib/security/session-actor";
 
-/** Legacy alias — delegates to Deals SharePoint service. */
+/** Legacy alias — thin wrapper over canonical deal list (MED-02). */
 export async function GET(request: Request) {
-  try {
-    const { deals } = getServerSharePointServices();
-    const page = parsePageRequest(request);
-    const result = await deals.list(page);
-
-    if (page.pageSize || page.skipToken) {
-      return NextResponse.json(result);
-    }
-
-    return NextResponse.json(result.items);
-  } catch (error) {
-    return sharePointErrorResponse(error);
-  }
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  return listDealsResponse(gate.actor, request);
 }

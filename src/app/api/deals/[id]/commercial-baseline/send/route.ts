@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { buildDealCommercialBaselineView } from "@/lib/commercial-baseline-engine";
 import { sendQuotationPackage } from "@/lib/commercial-package-actions";
 import { assertCommercialPackageActionAllowed } from "@/lib/permissions";
+import { requireDealAccess } from "@/lib/security/deal-access";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 import type { SendQuotationInput } from "@/types/commercial-package-input";
 import {
@@ -17,9 +21,20 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const role = getRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
 
   try {
+    const access = await requireDealAccess(actor, id);
+    if (access.error) return access.error;
     assertCommercialPackageActionAllowed(role);
     const body = (await request.json()) as SendQuotationInput;
 

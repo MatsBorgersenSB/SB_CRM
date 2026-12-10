@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { calculateDealRiskScore } from "@/lib/ai/deal-velocity";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 import { isFollowUpOpen, isFollowUpOverdue } from "@/lib/activity-utils";
 import { readLiveActivities } from "@/lib/prisma-data";
 import { getServerSharePointServices } from "@/services/sharepoint/factory";
@@ -19,8 +22,16 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -66,9 +77,8 @@ export async function GET(
       offeringCount: deal.offeringIds?.length ?? 0,
     });
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "DEAL_INSIGHTS_VIEWED",
       entityType: "Deal",
       entityId: id,

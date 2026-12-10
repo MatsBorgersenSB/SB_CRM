@@ -1,20 +1,28 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
-import { resolveNotificationInboxUserId } from "@/lib/notifications/living-signals";
 import { markAsRead } from "@/lib/notifications/notification-service";
 import { withPrismaRetry } from "@/lib/prisma";
-import { resolveAuditActor } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /**
- * PATCH /api/notifications/[id] — mark a notification as read.
+ * PATCH /api/notifications/[id] — mark a notification as read (own inbox only).
  */
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const role = getRequestRole(request);
-  const actor = resolveAuditActor(request, role);
-  const inboxUserId = await resolveNotificationInboxUserId(actor);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { id } = await params;
 
   try {
@@ -33,9 +41,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Notification not found" }, { status: 404 });
     }
 
-    const isOwner = existing.userId === inboxUserId || existing.userId === actor.userId;
-    const isAdmin = role === "superuser" || role === "admin";
-    if (!isOwner && !isAdmin) {
+    if (existing.userId !== actor.userId) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

@@ -1,48 +1,37 @@
 import type { UserRole } from "@/types/auth";
-import { AUTH_ROLE_HEADER, isUserRole } from "@/types/auth";
+import { AUTH_ROLE_HEADER } from "@/types/auth";
 
 export { AUTH_ROLE_HEADER };
 
 /**
  * Fail-closed default when neither header nor session role is available.
  * Maps to enterprise Role `REP` via `toEnterpriseRole` — never superuser/admin.
+ *
+ * @deprecated Prefer `requireSessionActor()` — role headers are untrusted.
  */
 export const UNAUTHENTICATED_DEFAULT_ROLE: UserRole = "engineer";
 
-export function getRequestRole(request: Request): UserRole {
-  const header = request.headers.get(AUTH_ROLE_HEADER);
-  if (header && isUserRole(header)) {
-    return header;
-  }
-  return UNAUTHENTICATED_DEFAULT_ROLE;
+/**
+ * @deprecated Removed. Use `requireSessionActor()` from
+ * `@/lib/security/session-actor`. Header-only role reads are forbidden.
+ */
+export function getRequestRole(_request: Request): never {
+  throw new Error(
+    "getRequestRole() is removed. Use requireSessionActor() — never trust role headers.",
+  );
 }
 
 /**
- * Prefer explicit role header; otherwise use the signed-in session access role.
- * Use this in mutating company/contact/deal routes so browser clients that
- * forget the header still authorize correctly after SSO.
+ * @deprecated Removed. Use `requireSessionActor()` from
+ * `@/lib/security/session-actor`. Header-preferred role resolution is forbidden.
  */
-export async function resolveRequestRole(request: Request): Promise<UserRole> {
-  const header = request.headers.get(AUTH_ROLE_HEADER);
-  if (header && isUserRole(header)) {
-    return header;
-  }
-
-  try {
-    const { auth } = await import("@/lib/auth");
-    const session = await auth();
-    const sessionRole = session?.user?.role;
-    if (sessionRole && isUserRole(sessionRole)) {
-      return sessionRole;
-    }
-  } catch {
-    /* auth unavailable — fall through */
-  }
-
-  return UNAUTHENTICATED_DEFAULT_ROLE;
+export async function resolveRequestRole(_request: Request): Promise<never> {
+  throw new Error(
+    "resolveRequestRole() is removed. Use requireSessionActor() — never trust role headers.",
+  );
 }
 
-/** Browser/API fetch headers that carry the active access tier. */
+/** Browser/API fetch headers that carry the active access tier (UI hint only). */
 export function withAuthRoleHeaders(
   role: UserRole,
   headers: HeadersInit = {},

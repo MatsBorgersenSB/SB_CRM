@@ -5,6 +5,10 @@ import {
   normalizeCoPilotUserEmail,
   recordCoPilotDismissal,
 } from "@/lib/smartassist-copilot-dismissals";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 const PREFIX = "attention:";
 const NOTE = "Set aside from Today.";
@@ -17,10 +21,25 @@ function attentionId(key: string): string | null {
   return key.startsWith(PREFIX) ? key.slice(PREFIX.length) : null;
 }
 
-export async function GET(request: Request) {
-  const userEmail = new URL(request.url).searchParams.get("userEmail");
+function authErrorResponse(error: unknown) {
+  if (error instanceof SessionActorError) {
+    return NextResponse.json({ error: error.message }, { status: error.status });
+  }
+  return null;
+}
+
+export async function GET() {
+  let actor;
   try {
-    const keys = await listCoPilotDismissalKeys(userEmail);
+    actor = await requireSessionActor();
+  } catch (error) {
+    const authError = authErrorResponse(error);
+    if (authError) return authError;
+    throw error;
+  }
+
+  try {
+    const keys = await listCoPilotDismissalKeys(actor.email);
     const ids = keys.map(attentionId).filter((id): id is string => Boolean(id));
     return NextResponse.json({ ids });
   } catch (error) {
@@ -30,6 +49,15 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    const authError = authErrorResponse(error);
+    if (authError) return authError;
+    throw error;
+  }
+
   let body: { id?: string; userEmail?: string; userDisplayName?: string };
   try {
     body = (await request.json()) as typeof body;
@@ -41,12 +69,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "An attention id is required." }, { status: 400 });
   }
   try {
+    // Ignore client-supplied userEmail / userDisplayName — scope to session actor.
     await recordCoPilotDismissal({
       suggestionKey: attentionKey(id),
       note: NOTE,
       actionKind: "set_aside",
-      userEmail: body.userEmail,
-      userDisplayName: body.userDisplayName,
+      userEmail: actor.email,
+      userDisplayName: actor.name,
     });
     return NextResponse.json({ id });
   } catch (error) {
@@ -56,6 +85,15 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    const authError = authErrorResponse(error);
+    if (authError) return authError;
+    throw error;
+  }
+
   let body: { id?: string; userEmail?: string };
   try {
     body = (await request.json()) as typeof body;
@@ -71,7 +109,7 @@ export async function DELETE(request: Request) {
     await prisma.coPilotDismissal.deleteMany({
       where: {
         suggestionKey: attentionKey(id),
-        userEmail: normalizeCoPilotUserEmail(body.userEmail),
+        userEmail: normalizeCoPilotUserEmail(actor.email),
       },
     });
     return NextResponse.json({ id });

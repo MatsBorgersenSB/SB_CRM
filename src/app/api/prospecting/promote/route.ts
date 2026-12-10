@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 import { canCreateOpportunity } from "@/lib/permissions";
 import { promoteTenderToOpportunity } from "@/lib/tenders/promote";
 
@@ -15,8 +18,16 @@ type PromoteBody = {
 };
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (!canCreateOpportunity(role)) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (!canCreateOpportunity(actor.role)) {
     return NextResponse.json(
       { error: "Insufficient role to promote tenders" },
       { status: 403 },
@@ -35,8 +46,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "tenderId is required" }, { status: 400 });
   }
 
-  const actor = resolveAuditActor(request, role);
-
   try {
     const promoted = await promoteTenderToOpportunity({
       tenderId,
@@ -44,7 +53,7 @@ export async function POST(request: Request) {
     });
 
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "DEAL_CREATED",
       entityType: "Opportunity",
       entityId: promoted.opportunityId,

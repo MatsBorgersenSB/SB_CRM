@@ -5,11 +5,13 @@ import { useWhenChanged } from "@/hooks/use-when-changed";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Contact360LivingWorkspace } from "@/components/contacts/contact-360-living-workspace";
+import { FormerEmployeeBadge } from "@/components/contacts/former-employee-badge";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { WorkspaceMain } from "@/components/ui/workspace-main";
 import { useAuth } from "@/context/auth-context";
 import type { Company } from "@/lib/companies-data";
+import { isFormerEmployeeContact } from "@/lib/contact-lifecycle-engine";
 import { findContactByContactId } from "@/lib/contact-utils";
 import { filterCompaniesForUser, filterPipelinesForUser } from "@/lib/permissions";
 import {
@@ -268,6 +270,13 @@ export function Contact360PageShell({
           </Link>
           <span className="text-carbon-blue/25"> / </span>
           <span className="font-semibold text-carbon-blue">{displayName}</span>
+          {isFormerEmployeeContact(record.contact) ? (
+            <FormerEmployeeBadge
+              variant="compact"
+              companyName={record.companyName}
+              className="ml-2"
+            />
+          ) : null}
           {record.contact.IsArchived ? (
             <span className="ml-2 border border-carbon-blue/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue/65">
               Archived

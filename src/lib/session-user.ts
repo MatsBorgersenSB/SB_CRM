@@ -6,7 +6,7 @@ import { isUserRole } from "@/types/auth";
 export const GUEST_USER: AuthUser = {
   id: 0,
   displayName: "Guest",
-  role: "commercial",
+  role: "engineer",
 };
 
 /**
@@ -21,14 +21,18 @@ export function sessionToAuthUser(
 
   const sessionRole = session.user.role;
   const role: UserRole =
-    sessionRole && isUserRole(sessionRole) ? sessionRole : "commercial";
+    sessionRole && isUserRole(sessionRole) ? sessionRole : "engineer";
   const displayName =
     session.user.name?.trim() || session.user.email?.trim() || "Microsoft 365 user";
   const email = session.user.email?.trim() || undefined;
-  const owner = authUserToAccountOwner({ id: 0, displayName, email, role });
+  const numericId =
+    typeof session.userNumericId === "number" && session.userNumericId > 0
+      ? session.userNumericId
+      : 0;
+  const owner = authUserToAccountOwner({ id: numericId, displayName, email, role });
 
   return {
-    id: owner.Id,
+    id: owner.Id || numericId,
     displayName: owner.Title || displayName,
     email,
     image: session.user.image ?? null,

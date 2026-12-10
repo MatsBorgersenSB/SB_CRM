@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { syncMailDeltaForIntegration } from "@/lib/m365/mail-delta-ingest";
+import { matchesClientState } from "./client-state";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,8 @@ export async function POST(request: Request) {
           subscription.externalSubscriptionId === notice.subscriptionId,
       );
       if (!row) continue;
-      if (notice.clientState && notice.clientState !== row.clientState) continue;
+      if (!row.clientState || !notice.clientState) continue;
+      if (!matchesClientState(row.clientState, notice.clientState)) continue;
       allowed.add(row.integrationId);
     }
 

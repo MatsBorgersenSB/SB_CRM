@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { createPlannerEligibleTask } from "@/lib/m365/planner-create";
-import { resolveAuditActor } from "@/lib/security/audit-logger";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -10,8 +9,18 @@ export const dynamic = "force-dynamic";
  * Body: { title, body?, dueDate?, openUrl? }
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  resolveAuditActor(request, role);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
 
   let body: Record<string, unknown>;
   try {
@@ -27,6 +36,7 @@ export async function POST(request: Request) {
 
   try {
     const created = await createPlannerEligibleTask({
+      userId: actor.userId,
       title,
       body: typeof body.body === "string" ? body.body : undefined,
       dueDate: typeof body.dueDate === "string" ? body.dueDate : null,

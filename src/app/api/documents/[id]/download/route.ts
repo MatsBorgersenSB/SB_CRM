@@ -1,21 +1,56 @@
 import { NextResponse } from "next/server";
-import { getDocumentRecordById } from "@/lib/smartdocs-ingestion";
+import { getPrisma } from "@/lib/prisma";
+import { canAccessResource } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /**
  * GET /api/documents/[id]/download
- * Streams stored attachment content (base64) for preview/download.
+ * Streams stored attachment content (base64) for download.
+ * Requires session auth + ownership (or ADMIN/MANAGER via canAccessResource).
  */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { id } = await params;
 
   try {
-    const doc = await getDocumentRecordById(id);
+    const prisma = getPrisma();
+    const doc = await prisma.documentRecord.findUnique({
+      where: { id },
+      include: {
+        opportunity: { select: { ownerId: true } },
+        company: { select: { ownerId: true } },
+      },
+    });
+
     if (!doc) {
       return NextResponse.json({ error: "Document not found" }, { status: 404 });
     }
+
+    const ownerId = doc.opportunity?.ownerId ?? doc.company?.ownerId ?? null;
+    if (
+      !canAccessResource(
+        { id: actor.userId, role: actor.role },
+        ownerId,
+      )
+    ) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     if (!doc.contentBase64) {
       // SharePoint is the source of truth once filed — the local blob is cleared.
       if (doc.sharepointWebUrl) {
@@ -34,7 +69,7 @@ export async function GET(
 
     const bytes = Buffer.from(doc.contentBase64, "base64");
     const mimeType = doc.mimeType || "application/octet-stream";
-    const disposition = `inline; filename="${doc.name.replace(/"/g, "")}"`;
+    const disposition = `attachment; filename="${doc.name.replace(/"/g, "")}"`;
 
     return new NextResponse(bytes, {
       status: 200,

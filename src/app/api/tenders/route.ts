@@ -1,13 +1,24 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { canAccessIntelligenceCenter } from "@/lib/permissions";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { listPendingTenders } from "@/lib/tenders/queries";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (!canAccessIntelligenceCenter(role)) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (!canAccessIntelligenceCenter(actor.role)) {
     return NextResponse.json({ error: "Insufficient role to view tenders" }, { status: 403 });
   }
 

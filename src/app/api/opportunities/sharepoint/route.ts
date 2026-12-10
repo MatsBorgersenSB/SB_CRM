@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { canCreateOpportunity } from "@/lib/permissions";
 import { getPrisma, isPrismaConnectionError } from "@/lib/prisma";
 import { provisionOpportunitySharePointFolder } from "@/lib/m365/provision-opportunity-folder";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import { requireSessionActorResponse } from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 
@@ -11,6 +12,10 @@ import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils"
  * Matches Prisma opportunity by id (= dealId when synced) or by name.
  */
 export async function GET(request: Request) {
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
+
   const url = new URL(request.url);
   const dealId = url.searchParams.get("dealId")?.trim() ?? "";
   const name = url.searchParams.get("name")?.trim() ?? "";
@@ -36,6 +41,7 @@ export async function GET(request: Request) {
       select: {
         id: true,
         name: true,
+        ownerId: true,
         sharepointFolderId: true,
         sharepointFolderUrl: true,
         sharepointFolderPath: true,
@@ -50,6 +56,10 @@ export async function GET(request: Request) {
         sharepointFolderUrl: null,
         sharepointFolderPath: null,
       });
+    }
+
+    if (!actorCanAccessResource(actor, opportunity.ownerId)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     return NextResponse.json({
@@ -92,8 +102,11 @@ type ProvisionBody = {
  * Prefer automatic provision on create; this is the user retry path.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  if (!canCreateOpportunity(role)) {
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
+
+  if (!canCreateOpportunity(actor.role)) {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden("Insufficient role to provision SharePoint folder"),
     );
@@ -112,6 +125,7 @@ export async function POST(request: Request) {
       select: {
         id: true,
         name: true,
+        ownerId: true,
         sharepointFolderUrl: true,
         sharepointFolderId: true,
         sharepointFolderPath: true,
@@ -121,6 +135,9 @@ export async function POST(request: Request) {
 
     if (!opportunity) {
       return NextResponse.json({ error: "Opportunity not found" }, { status: 404 });
+    }
+    if (!actorCanAccessResource(actor, opportunity.ownerId)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     if (opportunity.sharepointFolderUrl?.trim()) {

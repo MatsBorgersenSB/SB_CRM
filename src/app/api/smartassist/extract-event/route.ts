@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { extractEvent } from "@/lib/smartassist/eventExtract";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +13,16 @@ export const dynamic = "force-dynamic";
  * seminar activity. Nothing is saved here; the user confirms in the wizard.
  */
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   let body: { url?: unknown; text?: unknown };
   try {
     body = (await request.json()) as { url?: unknown; text?: unknown };

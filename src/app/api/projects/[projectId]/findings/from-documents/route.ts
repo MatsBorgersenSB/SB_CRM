@@ -1,15 +1,26 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import { buildProjectDocumentFindings } from "@/lib/opportunity-document-findings";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
   const { projectId } = await params;
-  const role = await resolveRequestRole(request);
-  if (!canUploadSmartDocs(role) && role !== "admin") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (!canUploadSmartDocs(actor.role) && actor.role !== "admin") {
     return NextResponse.json(
       { error: "You cannot turn documents into findings with this role" },
       { status: 403 },

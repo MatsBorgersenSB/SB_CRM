@@ -345,20 +345,23 @@ export async function approveRelationshipIntake(
           opportunityId: wantsOpportunity ? input.opportunityId!.trim() : undefined,
           projectId: wantsProject ? input.projectId!.trim() : undefined,
         },
-        seedExternalId
-          ? {
-              seedMessage: {
-                externalMessageId: seedExternalId,
-                subject: input.message?.subject,
-                senderEmail: input.message?.senderEmail,
-                recipientEmails: input.message?.recipientEmails,
-                sentAt: input.message?.sentAt,
-                bodyPreview: input.message?.bodyPreview,
-                webLink: input.message?.webLink,
-                isOutbound: input.message?.isOutbound === true,
-              },
-            }
-          : undefined,
+        {
+          userId: input.userId,
+          ...(seedExternalId
+            ? {
+                seedMessage: {
+                  externalMessageId: seedExternalId,
+                  subject: input.message?.subject,
+                  senderEmail: input.message?.senderEmail,
+                  recipientEmails: input.message?.recipientEmails,
+                  sentAt: input.message?.sentAt,
+                  bodyPreview: input.message?.bodyPreview,
+                  webLink: input.message?.webLink,
+                  isOutbound: input.message?.isOutbound === true,
+                },
+              }
+            : {}),
+        },
       );
       threadLinked = linkResult.updated > 0;
       linkedOpportunityId = linkResult.opportunityId;
@@ -381,6 +384,7 @@ export async function approveRelationshipIntake(
           webLink: input.message.webLink,
           isOutbound: input.message.isOutbound === true,
         },
+        { userId: input.userId },
       );
       threadLinked = captured.captured;
     } catch {

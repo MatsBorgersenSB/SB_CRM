@@ -14,7 +14,7 @@ describe("resolveGraphAccessTokenWithDeps", () => {
     let called = false;
     const token = await resolveGraphAccessTokenWithDeps({
       envToken: "  env-token-123  ",
-      getSessionOid: async () => {
+      getSessionUserId: async () => {
         called = true;
         return "user-1";
       },
@@ -25,46 +25,54 @@ describe("resolveGraphAccessTokenWithDeps", () => {
   });
 
   it("prefers signed-in user's SharePoint-scoped integration when valid", async () => {
-    const calls: Array<{ oid: string | undefined; scoped: boolean }> = [];
+    const calls: Array<{ userId: string; scoped: boolean }> = [];
     const token = await resolveGraphAccessTokenWithDeps({
-      getSessionOid: async () => "user-a",
-      getActiveToken: async (oid, options) => {
-        calls.push({ oid, scoped: Boolean(options?.requiredAnyScopes?.length) });
-        if (oid === "user-a" && options?.requiredAnyScopes?.length) {
+      getSessionUserId: async () => "user-a",
+      getActiveToken: async (userId, options) => {
+        calls.push({ userId, scoped: Boolean(options?.requiredAnyScopes?.length) });
+        if (userId === "user-a" && options?.requiredAnyScopes?.length) {
           return { accessToken: "user-a-sp-token", integrationId: "int-a" };
         }
         return null;
       },
     });
     assert.equal(token, "user-a-sp-token");
-    assert.deepEqual(calls, [{ oid: "user-a", scoped: true }]);
+    assert.deepEqual(calls, [{ userId: "user-a", scoped: true }]);
   });
 
-  it("falls back to any active org SharePoint integration when signed-in user token is missing or unreadable", async () => {
-    const calls: Array<{ oid: string | undefined; scoped: boolean }> = [];
-    const token = await resolveGraphAccessTokenWithDeps({
-      getSessionOid: async () => "user-unreadable",
-      getActiveToken: async (oid, options) => {
-        calls.push({ oid, scoped: Boolean(options?.requiredAnyScopes?.length) });
-        if (oid === undefined && options?.requiredAnyScopes?.length) {
-          return { accessToken: "org-sp-token", integrationId: "int-org" };
-        }
-        return null;
-      },
-    });
-    assert.equal(token, "org-sp-token");
-    assert.deepEqual(calls, [
-      { oid: "user-unreadable", scoped: true },
-      { oid: undefined, scoped: true },
-    ]);
-  });
-
-  it("throws GraphAccessTokenError with M365_RECONNECT_REQUIRED when no token exists", async () => {
+  it("never falls back to another user's org integration when signed-in user has no valid token (CRIT-04)", async () => {
+    const calls: Array<{ userId: string; scoped: boolean }> = [];
     await assert.rejects(
       () =>
         resolveGraphAccessTokenWithDeps({
-          getSessionOid: async () => "user-a",
-          getActiveToken: async () => null,
+          getSessionUserId: async () => "user-unreadable",
+          getActiveToken: async (userId, options) => {
+            calls.push({ userId, scoped: Boolean(options?.requiredAnyScopes?.length) });
+            return null;
+          },
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof GraphAccessTokenError);
+        assert.equal(error.code, "M365_RECONNECT_REQUIRED");
+        return true;
+      },
+    );
+    assert.deepEqual(calls, [
+      { userId: "user-unreadable", scoped: true },
+      { userId: "user-unreadable", scoped: false },
+    ]);
+  });
+
+  it("throws GraphAccessTokenError without querying when session userId is missing", async () => {
+    let queried = false;
+    await assert.rejects(
+      () =>
+        resolveGraphAccessTokenWithDeps({
+          getSessionUserId: async () => undefined,
+          getActiveToken: async () => {
+            queried = true;
+            return { accessToken: "should-not-happen", integrationId: "int-x" };
+          },
         }),
       (error: unknown) => {
         assert.ok(error instanceof GraphAccessTokenError);
@@ -73,6 +81,7 @@ describe("resolveGraphAccessTokenWithDeps", () => {
         return true;
       },
     );
+    assert.equal(queried, false);
   });
 });
 
@@ -90,6 +99,21 @@ describe("verifyStoredM365TokenReadable", () => {
     const result = verifyStoredM365TokenReadable({
       accessToken: "enc:v1:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAA",
       refreshToken: "enc:v1:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAA",
+      tokenExpiresAt: new Date(Date.now() + 30 * 60_000),
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.ok(
+        result.reason === "TOKEN_UNREADABLE" ||
+          result.reason === "ENCRYPTION_SECRET_MISSING",
+      );
+    }
+  });
+
+  it("rejects unprefixed plaintext tokens under strict decryption (MED-04)", () => {
+    const result = verifyStoredM365TokenReadable({
+      accessToken: "plaintext-unencrypted-token",
+      refreshToken: null,
       tokenExpiresAt: new Date(Date.now() + 30 * 60_000),
     });
     assert.equal(result.ok, false);
@@ -122,33 +146,33 @@ describe("runWithSharePointTokenCandidates", () => {
     assert.equal(isGraphAccessDeniedError(new Error("Graph API error (404): itemNotFound")), false);
   });
 
-  it("skips a 403 accessDenied candidate (e.g. b-user) and succeeds with the next org token", async () => {
+  it("falls through from an env daemon token 403 to the signed-in user's own token", async () => {
     const tried: string[] = [];
     const result = await runWithSharePointTokenCandidates(
       [
-        { accessToken: "b-user-token", source: "org", integrationId: "b-user" },
-        { accessToken: "authorized-admin-token", source: "org", integrationId: "admin" },
+        { accessToken: "env-token", source: "env" },
+        { accessToken: "signed-in-user-token", source: "user", integrationId: "int-u1" },
       ],
       async (token) => {
         tried.push(token);
-        if (token === "b-user-token") {
+        if (token === "env-token") {
           throw new Error(
             'Graph API error (403): {"error":{"code":"accessDenied","message":"Access denied"}}',
           );
         }
         return "uploaded-ok";
       },
-      { signedInUserHasToken: false },
+      { signedInUserHasToken: true },
     );
     assert.equal(result, "uploaded-ok");
-    assert.deepEqual(tried, ["b-user-token", "authorized-admin-token"]);
+    assert.deepEqual(tried, ["env-token", "signed-in-user-token"]);
   });
 
   it("throws GraphAccessTokenError prompting reconnect when all candidates return 403 and signed-in user has no token", async () => {
     await assert.rejects(
       () =>
         runWithSharePointTokenCandidates(
-          [{ accessToken: "b-user-token", source: "org", integrationId: "b-user" }],
+          [{ accessToken: "env-token", source: "env" }],
           async () => {
             throw new Error(
               'Graph API error (403): {"error":{"code":"accessDenied","message":"Access denied"}}',
@@ -171,8 +195,8 @@ describe("runWithSharePointTokenCandidates", () => {
       () =>
         runWithSharePointTokenCandidates(
           [
-            { accessToken: "tok-1", source: "user", integrationId: "u1" },
-            { accessToken: "tok-2", source: "org", integrationId: "u2" },
+            { accessToken: "tok-1", source: "env" },
+            { accessToken: "tok-2", source: "user", integrationId: "u1" },
           ],
           async () => {
             calls += 1;

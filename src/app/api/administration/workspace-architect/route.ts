@@ -22,7 +22,7 @@ async function loadCrmData() {
 }
 
 export async function POST(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const body = (await request.json()) as { session: WorkspaceArchitectSession };
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const body = (await request.json()) as { session: WorkspaceArchitectSession };

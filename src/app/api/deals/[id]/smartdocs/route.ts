@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { buildDealDocumentContext } from "@/lib/deal-document-context";
+import { requireDealAccess } from "@/lib/security/deal-access";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { buildSmartDocIdentityPreview } from "@/lib/smartdoc-identity";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import { resolvePipelineForSmartDocs } from "@/lib/pipeline-db";
@@ -110,7 +114,20 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { id } = await params;
+  const access = await requireDealAccess(actor, id);
+  if (access.error) return access.error;
+
   const { searchParams } = new URL(request.url);
   const previewCategory = searchParams.get("category");
   const previewType = searchParams.get("type");
@@ -161,7 +178,18 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
+  const access = await requireDealAccess(actor, id);
+  if (access.error) return access.error;
 
   if (!canUploadSmartDocs(role)) {
     return sharePointErrorResponse(

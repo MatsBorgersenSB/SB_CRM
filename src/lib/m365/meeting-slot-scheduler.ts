@@ -6,7 +6,6 @@ import {
   getActiveM365AccessToken,
   graphRequest,
 } from "@/lib/m365-client";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
 import { listActivities } from "@/lib/activity-store";
 import type { Activity, MeetingSlotOption } from "@/types/activity";
 
@@ -98,6 +97,7 @@ export function buildFallbackBusinessSlots(
  * slots across the signed-in organizer and internal colleague emails.
  */
 export async function suggestMutualMeetingSlots(input: {
+  userId: string;
   durationMinutes?: number;
   attendeeEmails?: string[];
   maxCandidates?: number;
@@ -115,8 +115,7 @@ export async function suggestMutualMeetingSlots(input: {
     ),
   );
 
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  const token = await getActiveM365AccessToken(oid);
+  const token = await getActiveM365AccessToken(input.userId);
 
   if (!token?.accessToken) {
     return {
@@ -209,19 +208,30 @@ export async function suggestMutualMeetingSlots(input: {
 }
 
 /**
- * Resolve an M365 access token either from a specific integrationId or active session.
+ * Resolve an M365 access token for an organizer:
+ * - Interactive user flows pass `{ userId: actor.userId }` (strictly scoped to that user).
+ * - Public booking confirmation passes `{ integrationId: proposal.integrationId }` from the
+ *   persisted Activity record (never falls back to an unscoped integration lookup).
  */
-export async function resolveOrganizerAccessToken(
-  integrationId?: string | null,
-): Promise<{ accessToken: string; integrationId: string } | null> {
-  if (integrationId?.trim()) {
-    const accessToken = await getAccessTokenForIntegration(integrationId.trim());
+export async function resolveOrganizerAccessToken(options: {
+  userId?: string;
+  integrationId?: string | null;
+}): Promise<{ accessToken: string; integrationId: string } | null> {
+  if (options.integrationId?.trim()) {
+    const id = options.integrationId.trim();
+    const accessToken = await getAccessTokenForIntegration(
+      id,
+      options.userId ? { expectedUserId: options.userId } : undefined,
+    );
     if (accessToken) {
-      return { accessToken, integrationId: integrationId.trim() };
+      return { accessToken, integrationId: id };
     }
+    return null;
   }
-  const oid = await getSessionAzureOid().catch(() => undefined);
-  return getActiveM365AccessToken(oid);
+  if (options.userId?.trim()) {
+    return getActiveM365AccessToken(options.userId);
+  }
+  return null;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
+import { ownerIdFromPerson } from "@/lib/company-owner";
 import {
   buildCompanySmartDocIdentityPreview,
 } from "@/lib/smartdoc-identity";
@@ -17,6 +17,11 @@ import {
   importCompanySmartDoc,
   type FiledSharePointSmartDoc,
 } from "@/lib/smartdoc-import";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 import type { CreateSmartDocInput, SmartDocCategory } from "@/types/smartdoc-library";
@@ -116,6 +121,16 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ companyId: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { companyId } = await params;
   const { searchParams } = new URL(request.url);
   const previewCategory = searchParams.get("category");
@@ -130,6 +145,9 @@ export async function GET(
 
     if (!company) {
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
+    }
+    if (!actorCanAccessResource(actor, ownerIdFromPerson(company.AccountOwner))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const context = buildCompanyDocumentContext(company);
@@ -164,10 +182,19 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ companyId: string }> },
 ) {
-  const { companyId } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (!canUploadSmartDocs(role)) {
+  const { companyId } = await params;
+
+  if (!canUploadSmartDocs(actor.role)) {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden(
         "You cannot upload SmartDocs for this company",
@@ -176,6 +203,14 @@ export async function POST(
   }
 
   try {
+    const accessCompany = await resolveCompanyForSmartDocs(companyId);
+    if (!accessCompany) {
+      return NextResponse.json({ error: "Company not found" }, { status: 404 });
+    }
+    if (!actorCanAccessResource(actor, ownerIdFromPerson(accessCompany.AccountOwner))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const { metadata, file, sharePoint } = await parseCreateSmartDocRequest(request);
 
     if (

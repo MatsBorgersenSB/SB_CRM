@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
+import { ownerIdFromPerson } from "@/lib/company-owner";
 import {
   buildEmailThreadSummary,
   purgeConversationForContact,
@@ -12,6 +12,9 @@ import { getPrisma } from "@/lib/prisma";
 import { prismaLiveOpportunityWhere } from "@/lib/demo-seed-markers";
 import { readProjects } from "@/lib/project-db";
 import { toContactTrackingId } from "@/lib/prisma-mappers";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
+import { getServerSharePointServices } from "@/services/sharepoint/factory";
 
 function projectTouchesContact(
   project: Awaited<ReturnType<typeof readProjects>>[number],
@@ -57,9 +60,28 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ contactId: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
   const { contactId: contactKey } = await params;
 
   try {
+    const { contacts } = getServerSharePointServices();
+    const existing = await contacts.getById(contactKey).catch(() => null);
+    if (existing && !actorCanAccessResource(actor, ownerIdFromPerson(existing.ContactOwner))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const contactId = await resolveContactIdForEmails(contactKey);
     if (!contactId) {
       return NextResponse.json(
@@ -228,9 +250,20 @@ export async function PATCH(
   { params }: { params: Promise<{ contactId: string }> },
 ) {
   const { contactId: contactKey } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
 
-  if (role === "client_lead") {
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -273,6 +306,7 @@ export async function PATCH(
       contactKey,
       conversationId,
       { opportunityId, projectId },
+      { userId: actor.userId },
     );
 
     if (result.updated === 0) {
@@ -308,9 +342,20 @@ export async function DELETE(
   { params }: { params: Promise<{ contactId: string }> },
 ) {
   const { contactId: contactKey } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
 
-  if (role === "client_lead") {
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -327,12 +372,22 @@ export async function DELETE(
       );
     }
 
+    const { contacts } = getServerSharePointServices();
+    const existing = await contacts.getById(contactKey).catch(() => null);
+    if (existing && !actorCanAccessResource(actor, ownerIdFromPerson(existing.ContactOwner))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const contactId = await resolveContactIdForEmails(contactKey);
     if (!contactId) {
       return NextResponse.json({ error: "Contact not found" }, { status: 404 });
     }
 
-    const result = await purgeConversationForContact(contactKey, conversationId);
+    const result = await purgeConversationForContact(contactKey, conversationId, {
+      userId: actor.userId,
+      allowUnscoped:
+        actor.enterpriseRole === "ADMIN" || actor.enterpriseRole === "MANAGER",
+    });
     if (result.purged === 0) {
       return NextResponse.json(
         { error: "No matching emails to remove" },

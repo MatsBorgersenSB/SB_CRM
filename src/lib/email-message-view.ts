@@ -25,7 +25,7 @@ export type EmailMessageViewDto = {
  */
 export async function readEmailMessageView(
   emailId: string,
-  options?: { enrich?: boolean },
+  options: { enrich?: boolean; userId: string },
 ): Promise<EmailMessageViewDto | null> {
   const prisma = getPrisma();
   const message = await prisma.emailMessageRecord.findUnique({
@@ -51,9 +51,9 @@ export async function readEmailMessageView(
     options?.enrich !== false &&
     (!webLink || !bodyPreview || (bodyPreview?.length ?? 0) < 80);
 
-  if (needsEnrich && message.externalMessageId) {
+  if (needsEnrich && message.externalMessageId && options.userId.trim()) {
     try {
-      const token = await getActiveM365AccessToken();
+      const token = await getActiveM365AccessToken(options.userId);
       if (token?.accessToken) {
         const view = await fetchGraphMailMessageView(
           token.accessToken,

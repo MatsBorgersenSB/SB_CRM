@@ -10,7 +10,7 @@ import { requireAdminRole } from "@/lib/security/require-admin";
 type RouteContext = { params: Promise<{ userId: string }> };
 
 export async function GET(request: Request, context: RouteContext) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const { userId } = await context.params;

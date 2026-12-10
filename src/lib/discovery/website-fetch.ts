@@ -1,3 +1,5 @@
+import { SafeFetchError, safeFetch } from "@/lib/security/safe-fetch";
+
 const USER_AGENT = "SmartCRM-WebsiteDiscovery/1.0";
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_HTML_BYTES = 1_500_000;
@@ -120,37 +122,34 @@ function uniqueUrls(urls: string[]): string[] {
 }
 
 async function fetchHtml(url: string): Promise<{ html: string; finalUrl: string } | null> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
   try {
-    const response = await fetch(url, {
-      signal: controller.signal,
+    const result = await safeFetch(url, {
+      timeoutMs: FETCH_TIMEOUT_MS,
+      maxBytes: MAX_HTML_BYTES,
+      overflow: "reject",
+      maxRedirects: 5,
       headers: {
         Accept: "text/html,application/xhtml+xml",
         "User-Agent": USER_AGENT,
       },
-      redirect: "follow",
     });
 
-    if (!response.ok) return null;
+    if (!result.response.ok) return null;
 
-    const contentType = response.headers.get("content-type") ?? "";
+    const contentType = result.response.headers.get("content-type") ?? "";
     if (!contentType.includes("text/html") && !contentType.includes("application/xhtml")) {
       return null;
     }
 
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength > MAX_HTML_BYTES) return null;
-
     return {
-      html: new TextDecoder("utf-8", { fatal: false }).decode(buffer),
-      finalUrl: normalizeFinalUrl(response.url || url, url),
+      html: new TextDecoder("utf-8", { fatal: false }).decode(result.body),
+      finalUrl: normalizeFinalUrl(result.finalUrl || url, url),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof SafeFetchError && error.code === "BODY_TOO_LARGE") {
+      return null;
+    }
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

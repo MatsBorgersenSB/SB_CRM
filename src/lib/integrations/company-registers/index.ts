@@ -290,6 +290,10 @@ export async function searchEuropeanRegisters(
   if (!q) return [];
 
   const limit = options.limit ?? 12;
+  const runOpts = {
+    concurrency: options.concurrency ?? DEFAULT_ADAPTER_CONCURRENCY,
+    adapterTimeoutMs: options.adapterTimeoutMs ?? DEFAULT_ADAPTER_TIMEOUT_MS,
+  };
   const hintFromDomain = options.domainHint
     ? detectCountryFromDomain(options.domainHint)
     : detectCountryFromDomain(q);
@@ -301,7 +305,7 @@ export async function searchEuropeanRegisters(
 
   // VAT-shaped queries always try VIES.
   if (parseEuVatNumber(q)) {
-    const viesHits = await euViesAdapter.search(q);
+    const viesHits = await runAdapters([euViesAdapter], q, runOpts);
     if (viesHits.length > 0) return dedupeResults(viesHits).slice(0, limit);
   }
 
@@ -309,7 +313,7 @@ export async function searchEuropeanRegisters(
   const searched = new Set(primaryAdapters.map((adapter) => adapter.id));
 
   if (primaryAdapters.length > 0) {
-    const primaryHits = await runAdapters(primaryAdapters, q);
+    const primaryHits = await runAdapters(primaryAdapters, q, runOpts);
     if (primaryHits.length > 0) {
       return rankResults(dedupeResults(primaryHits), q).slice(0, limit);
     }
@@ -322,7 +326,7 @@ export async function searchEuropeanRegisters(
     fallbackAdapters.push(adapter);
   }
 
-  const fallbackHits = await runAdapters(fallbackAdapters, q);
+  const fallbackHits = await runAdapters(fallbackAdapters, q, runOpts);
   return rankResults(dedupeResults(fallbackHits), q).slice(0, limit);
 }
 

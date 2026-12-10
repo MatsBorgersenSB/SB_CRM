@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
+import { ownerIdFromPerson } from "@/lib/company-owner";
 import { canManageOpportunityStakeholders } from "@/lib/permissions";
 import { linkCompanyToPipeline, resolveCompanyForSmartDocs } from "@/lib/pipeline-db";
+import { actorCanAccessResource } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 
@@ -9,10 +14,19 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ companyId: string }> },
 ) {
-  const { companyId } = await params;
-  const role = getRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (!canManageOpportunityStakeholders(role)) {
+  const { companyId } = await params;
+
+  if (!canManageOpportunityStakeholders(actor.role)) {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden(
         "You cannot link opportunities for this company",
@@ -30,6 +44,9 @@ export async function POST(
     const company = await resolveCompanyForSmartDocs(companyId);
     if (!company) {
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
+    }
+    if (!actorCanAccessResource(actor, ownerIdFromPerson(company.AccountOwner))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const updated = await linkCompanyToPipeline(company.CompanyID, pipelineId);

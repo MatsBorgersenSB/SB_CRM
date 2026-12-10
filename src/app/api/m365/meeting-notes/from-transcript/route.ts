@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { applyMeetingTranscriptNotes } from "@/lib/meeting-transcript-notes";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 /**
  * FS-014 — POST /api/m365/meeting-notes/from-transcript
@@ -13,8 +16,16 @@ import {
  * Propose only — commitments stay `proposed` until user Approves.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -46,9 +57,8 @@ export async function POST(request: Request) {
       endTime: body.endTime,
     });
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "MEETING_TRANSCRIPT_IMPORTED",
       entityType: "Meeting",
       entityId: result.meeting.id,

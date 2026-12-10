@@ -1,9 +1,24 @@
+import { NextResponse } from "next/server";
 import { buildM365AccountWorkspace } from "@/lib/m365";
 import { m365Error, m365Json } from "@/lib/m365/api-response";
 import { loadM365PaneContext } from "@/lib/m365/pane-context";
 import { readProjectById, readProjects } from "@/lib/project-db";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function GET(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { searchParams } = new URL(request.url);
   const companyId = searchParams.get("companyId");
   const email = searchParams.get("email");

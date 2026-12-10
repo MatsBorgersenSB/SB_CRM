@@ -1,8 +1,22 @@
 import { NextResponse } from "next/server";
 import { buildOutlookSenderPrepopulation } from "@/lib/m365/outlook-add-contact";
 import { m365Error } from "@/lib/m365/api-response";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function GET(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { searchParams } = new URL(request.url);
   const email = searchParams.get("email")?.trim().toLowerCase();
   const displayName = searchParams.get("name") ?? undefined;
@@ -25,6 +39,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   let body: { email?: string; displayName?: string; messageBody?: string };
 
   try {

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { getPrisma } from "@/lib/prisma";
 import { linkOutlookEvent } from "@/lib/calendar-linking-service";
 import { findContactsByEmails, type IndexedContactLookupRow } from "@/lib/contact-registry";
@@ -16,6 +15,10 @@ import {
 } from "@/lib/m365/calendar-events";
 import { getVerifiedSessionUser } from "@/lib/m365/session-graph-user";
 import { toCompanyTrackingId, toContactTrackingId } from "@/lib/prisma-mappers";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -89,8 +92,16 @@ function eventMatchesScope(
  * - Exposes `truncated` for AD-001 filter transparency.
  */
 export async function GET(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -292,8 +303,16 @@ export async function GET(request: Request) {
  * Delegates to CalendarLinkingService.linkOutlookEvent.
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

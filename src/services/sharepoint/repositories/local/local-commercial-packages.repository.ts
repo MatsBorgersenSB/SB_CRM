@@ -7,10 +7,11 @@ import type {
   UpdateCommercialPackageInput,
 } from "@/types/commercial-package-input";
 import {
-  createCommercialPackage,
-  readCommercialPackages,
-  updateCommercialPackage,
-} from "@/lib/pipeline-db";
+  createCommercialPackageRecord,
+  getCommercialPackageById,
+  listCommercialPackages,
+  updateCommercialPackageRecord,
+} from "@/lib/commercial-packages-db";
 
 export class LocalCommercialPackagesRepository
   implements
@@ -21,27 +22,38 @@ export class LocalCommercialPackagesRepository
     >
 {
   async list(page?: Parameters<typeof paginateArray>[1]) {
-    return paginateArray(await readCommercialPackages(), page);
+    return paginateArray(await listCommercialPackages(), page);
   }
 
   async getById(id: string | number): Promise<CommercialPackage> {
-    const packages = await readCommercialPackages();
-    const record = packages.find(
-      (row) => row.id === Number(id) || row.PackageID === String(id),
-    );
-    if (!record) throw SharePointServiceError.notFound("CommercialPackage", id);
+    const record = await getCommercialPackageById(id);
+    if (!record) {
+      throw SharePointServiceError.notFound("CommercialPackage", id);
+    }
     return record;
   }
 
   async create(input: CreateCommercialPackageInput): Promise<CommercialPackage> {
-    return createCommercialPackage(input);
+    try {
+      return await createCommercialPackageRecord(input);
+    } catch (error) {
+      throw SharePointServiceError.validation(
+        error instanceof Error
+          ? error.message
+          : "Could not create commercial package",
+      );
+    }
   }
 
   async update(
     id: string | number,
     patch: UpdateCommercialPackageInput,
   ): Promise<CommercialPackage> {
-    return updateCommercialPackage(String(id), patch);
+    try {
+      return await updateCommercialPackageRecord(String(id), patch);
+    } catch {
+      throw SharePointServiceError.notFound("CommercialPackage", id);
+    }
   }
 
   async delete(): Promise<void> {

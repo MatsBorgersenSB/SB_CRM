@@ -14,6 +14,7 @@ import {
   freshnessStart,
   parseBudget,
   pickLocalizedText,
+  sanitizeTenderRawUrl,
   tedDateToken,
   type SourcePullResult,
 } from "@/lib/tenders/source-shared";
@@ -40,15 +41,17 @@ const TED_FIELDS = [
 type TedNotice = Record<string, unknown>;
 
 function htmlUrl(links: unknown, publicationNumber: string): string {
+  const fallback = `https://ted.europa.eu/en/notice/-/detail/${publicationNumber}`;
   if (links && typeof links === "object") {
     const html = (links as { htmlDirect?: Record<string, string>; html?: Record<string, string> })
       .htmlDirect;
     const preferred = html?.ENG ?? html?.eng;
-    if (preferred) return preferred;
-    const first = html ? Object.values(html)[0] : null;
-    if (first) return first;
+    const first = preferred ?? (html ? Object.values(html)[0] : null);
+    if (typeof first === "string") {
+      return sanitizeTenderRawUrl(first) ?? fallback;
+    }
   }
-  return `https://ted.europa.eu/en/notice/-/detail/${publicationNumber}`;
+  return fallback;
 }
 
 function mapTedNotice(row: TedNotice): ThermalNoticeInput | null {

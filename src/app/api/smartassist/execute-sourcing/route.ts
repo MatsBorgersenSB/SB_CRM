@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
 import { allocateNextCompanyCode } from "@/lib/data/companies";
 import { getPrisma } from "@/lib/prisma";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -46,9 +49,17 @@ function callStart(targetDate: string | undefined): Date {
 }
 
 export async function POST(request: Request) {
-  const session = await auth().catch(() => null);
-  if (!session?.user) {
-    return NextResponse.json({ success: false, error: "AUTH_REQUIRED", createdCount: 0 }, { status: 401 });
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { success: false, error: "AUTH_REQUIRED", createdCount: 0 },
+        { status: error.status },
+      );
+    }
+    throw error;
   }
 
   let body: { suggestions?: unknown; targetDate?: unknown };
@@ -64,7 +75,7 @@ export async function POST(request: Request) {
   }
 
   const targetDate = typeof body.targetDate === "string" ? body.targetDate : undefined;
-  const authorId = session.user.email?.trim() || session.azureOid?.trim() || "smartassist";
+  const authorId = actor.email || actor.azureOid || actor.userId;
   const startDate = callStart(targetDate);
 
   try {

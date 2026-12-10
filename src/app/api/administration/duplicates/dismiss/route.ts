@@ -3,9 +3,9 @@ import { dismissCompanyCluster } from "@/lib/duplicate-management";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
 import { requireAdminRole } from "@/lib/security/require-admin";
+import { sessionActorToAuditInput } from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -14,9 +14,8 @@ export const dynamic = "force-dynamic";
  * POST { memberIds: string[], note?: string }
  */
 export async function POST(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
-  const { role } = gate;
 
   let body: { memberIds?: string[]; note?: string; companyId?: string };
   try {
@@ -41,7 +40,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const actor = resolveAuditActor(request, role);
+    const actor = sessionActorToAuditInput(gate.actor);
     const result = await dismissCompanyCluster({
       memberIds,
       note: body.note,

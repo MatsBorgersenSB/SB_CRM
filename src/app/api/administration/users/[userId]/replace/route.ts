@@ -11,7 +11,7 @@ import type { ReplaceUserInput } from "@/types/user-access";
 type RouteContext = { params: Promise<{ userId: string }> };
 
 export async function POST(request: Request, context: RouteContext) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const { userId } = await context.params;

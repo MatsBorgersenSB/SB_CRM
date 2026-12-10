@@ -7,6 +7,10 @@ import {
   readLiveResearchReports,
   readLiveSmartDocsLibrary,
 } from "@/lib/prisma-data";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { listPendingTenders } from "@/lib/tenders/queries";
 import { readMarketFacts } from "@/lib/market-facts-data";
 
@@ -15,6 +19,16 @@ import { readMarketFacts } from "@/lib/market-facts-data";
  * Includes SmartDocs, mail correspondence, open tenders, and confirmed market facts as knowledge.
  */
 export async function GET() {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const [focus, inventory, researchReports] = await Promise.all([
     readLiveFocusContext(),
     readLiveInventory(),

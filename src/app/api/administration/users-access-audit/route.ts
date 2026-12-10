@@ -10,7 +10,7 @@ import { buildUsersAccessAudit } from "@/lib/users-access-engine";
 import { readUsers } from "@/lib/users-access-db";
 
 export async function GET(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const [users, companies, pipelines, activities, smartDocs] = await Promise.all([

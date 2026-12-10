@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { getPrisma } from "@/lib/prisma";
 import {
   readMeetingsForOpportunity,
-  resolveOpportunityId,
 } from "@/lib/meeting-intelligence-data";
+import { requireOpportunityAccess } from "@/lib/security/opportunity-access";
+import { requireSessionActorResponse } from "@/lib/security/session-actor";
 import type { CommitmentState } from "@/generated/prisma";
 
 const COMMITMENT_STATES: CommitmentState[] = [
@@ -22,25 +22,28 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
+
   const { id: opportunityKey } = await params;
 
   try {
-    const opportunityId = await resolveOpportunityId(opportunityKey);
-    if (!opportunityId) {
+    const access = await requireOpportunityAccess(actor, opportunityKey);
+    if (access.error) {
       return NextResponse.json(
-        { error: "Opportunity not found", opportunityKey, meetings: [] },
-        { status: 404 },
+        { error: access.error.message, opportunityKey, meetings: [] },
+        { status: access.error.status },
       );
     }
 
-    const meetings = await readMeetingsForOpportunity(opportunityId);
+    const meetings = await readMeetingsForOpportunity(access.opportunityId);
     return NextResponse.json({
-      opportunityId,
+      opportunityId: access.opportunityId,
       meetings,
     });
   } catch (error) {
     console.error("[meetings GET]", error);
-    // Prefer empty payload over a hard UI failure when the DB is briefly unavailable.
     return NextResponse.json(
       {
         error: "Failed to load meetings",
@@ -56,14 +59,25 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { id: opportunityKey } = await params;
-  const role = getRequestRole(request);
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
 
-  if (role === "client_lead") {
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { id: opportunityKey } = await params;
+
   try {
+    const access = await requireOpportunityAccess(actor, opportunityKey);
+    if (access.error) {
+      return NextResponse.json(
+        { error: access.error.message },
+        { status: access.error.status },
+      );
+    }
+
     const body = (await request.json()) as {
       commitmentId?: string;
       status?: unknown;
@@ -78,15 +92,10 @@ export async function PATCH(
     }
 
     const prisma = getPrisma();
-    const opportunityId = await resolveOpportunityId(opportunityKey);
-    if (!opportunityId) {
-      return NextResponse.json({ error: "Opportunity not found" }, { status: 404 });
-    }
-
     const commitment = await prisma.meetingCommitmentRecord.findFirst({
       where: {
         id: body.commitmentId,
-        meeting: { opportunityId },
+        meeting: { opportunityId: access.opportunityId },
       },
     });
 
@@ -95,16 +104,22 @@ export async function PATCH(
     }
 
     const nextStatus = body.status;
+    const mayOverrideConfirmer =
+      actor.enterpriseRole === "ADMIN" || actor.enterpriseRole === "MANAGER";
+    const confirmedByUserId =
+      nextStatus === "confirmed"
+        ? mayOverrideConfirmer && body.confirmedByUserId?.trim()
+          ? body.confirmedByUserId.trim()
+          : actor.userId
+        : nextStatus === "proposed"
+          ? null
+          : commitment.confirmedByUserId;
+
     const updated = await prisma.meetingCommitmentRecord.update({
       where: { id: commitment.id },
       data: {
         status: nextStatus,
-        confirmedByUserId:
-          nextStatus === "confirmed"
-            ? body.confirmedByUserId ?? role
-            : nextStatus === "proposed"
-              ? null
-              : commitment.confirmedByUserId,
+        confirmedByUserId,
         confirmedAt: nextStatus === "confirmed" ? new Date() : null,
       },
     });

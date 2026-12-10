@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
-import { resolveRegistrarAccountOwner } from "@/lib/company-owner-server";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
+import { resolveActorAccountOwner } from "@/lib/company-owner-server";
 import type { SharePointPerson } from "@/types/company";
 import { importQuickImport, type QuickImportPreview } from "@/lib/discovery/quick-import";
 
@@ -17,12 +20,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Preview payload is required" }, { status: 400 });
   }
 
-  const role = await resolveRequestRole(request);
-  const accountOwner = await resolveRegistrarAccountOwner(
-    request,
-    role,
-    body.accountOwner,
-  );
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const accountOwner = await resolveActorAccountOwner(actor, body.accountOwner);
 
   try {
     const result = await importQuickImport(body.preview, {

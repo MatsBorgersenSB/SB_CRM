@@ -44,12 +44,56 @@ export function isManagerOrAbove(user: Pick<AuthUser, "role">): boolean {
  * REP may access only resources they own (ownerId match).
  */
 export function canAccessResource(
-  user: Pick<AuthUser, "id" | "role">,
+  user: Pick<AuthUser, "role"> & { id: string | number },
   resourceOwnerId: string | number | null | undefined,
 ): boolean {
   if (hasRole(user, ["ADMIN", "MANAGER"])) return true;
   if (resourceOwnerId == null || resourceOwnerId === "") return false;
   return String(user.id) === String(resourceOwnerId);
+}
+
+type ActorAccessIdentity = {
+  userId: string;
+  numericId?: number | null;
+  role: AuthUser["role"];
+  enterpriseRole?: EnterpriseRole;
+};
+
+/**
+ * Session-actor ownership check. Prefer Prisma `enterpriseRole` when present;
+ * match either `userId` (cuid) or SharePoint `numericId` against resource ownerId.
+ */
+export function actorCanAccessResource(
+  actor: ActorAccessIdentity,
+  resourceOwnerId: string | number | null | undefined,
+): boolean {
+  if (actor.enterpriseRole) {
+    if (hasRole({ enterpriseRole: actor.enterpriseRole }, ["ADMIN", "MANAGER"])) {
+      return true;
+    }
+  } else if (hasRole({ role: actor.role }, ["ADMIN", "MANAGER"])) {
+    return true;
+  }
+
+  if (resourceOwnerId == null || resourceOwnerId === "") return false;
+  const owner = String(resourceOwnerId);
+  if (owner === actor.userId) return true;
+  if (actor.numericId != null && owner === String(actor.numericId)) return true;
+  return false;
+}
+
+/** ADMIN/MANAGER may honour client-supplied owner ids; REP is pinned to self. */
+export function resolvePinnedOwnerId(
+  actor: ActorAccessIdentity,
+  clientOwnerId: string | null | undefined,
+): string {
+  const trimmed = clientOwnerId?.trim() || "";
+  const mayAssign =
+    actor.enterpriseRole === "ADMIN" ||
+    actor.enterpriseRole === "MANAGER" ||
+    (!actor.enterpriseRole && hasRole({ role: actor.role }, ["ADMIN", "MANAGER"]));
+  if (mayAssign && trimmed) return trimmed;
+  return actor.userId;
 }
 
 /** High-privilege ops (delete deal/account, destructive exports) — ADMIN only. */

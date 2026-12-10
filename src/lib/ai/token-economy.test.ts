@@ -73,14 +73,14 @@ describe("ResultCache", () => {
 });
 
 describe("UsageLedger gate", () => {
-  it("refuses unpriced models and oversized input", () => {
+  it("refuses unpriced models and oversized input", async () => {
     const ledger = new UsageLedger(() => limits);
-    assert.equal(ledger.gate("mystery", 10).ok, false);
-    assert.equal(ledger.gate("claude-haiku-5-5", 5000).ok, false);
-    assert.equal(ledger.gate("claude-haiku-5-5", 500).ok, true);
+    assert.equal((await ledger.gate("mystery", 10)).ok, false);
+    assert.equal((await ledger.gate("claude-haiku-5-5", 5000)).ok, false);
+    assert.equal((await ledger.gate("claude-haiku-5-5", 500)).ok, true);
   });
 
-  it("blocks once the daily budget is spent, then recovers after a day", () => {
+  it("blocks once the daily budget is spent, then recovers after a day", async () => {
     let t = 1_000_000_000;
     const ledger = new UsageLedger(() => limits, () => t);
     ledger.record({
@@ -93,9 +93,9 @@ describe("UsageLedger gate", () => {
       costUsd: 1.5,
       kind: "call",
     });
-    assert.equal(ledger.gate("claude-haiku-5-5", 10).ok, false);
+    assert.equal((await ledger.gate("claude-haiku-5-5", 10)).ok, false);
     t += 25 * 60 * 60 * 1000;
-    assert.equal(ledger.gate("claude-haiku-5-5", 10).ok, true);
+    assert.equal((await ledger.gate("claude-haiku-5-5", 10)).ok, true);
   });
 
   it("summarises calls, cache hits and spend per task", () => {
@@ -107,6 +107,21 @@ describe("UsageLedger gate", () => {
     assert.equal(s.byTask.t.calls, 1);
     assert.equal(s.byTask.t.cacheHits, 1);
     assert.ok(Math.abs(s.costUsd - 0.01) < 1e-9);
+  });
+
+  it("prices gpt-4o-mini for the OpenAI JSON path", () => {
+    const cost = computeCost("gpt-4o-mini", { inputTokens: 1_000_000, outputTokens: 1_000_000 });
+    assert.ok(Math.abs((cost ?? 0) - 0.75) < 1e-9);
+  });
+
+  it("uses durable spend store totals in the gate", async () => {
+    const store = {
+      addSpend: async () => {},
+      daySpend: async () => 2,
+      monthSpend: async () => 0,
+    };
+    const ledger = new UsageLedger(() => limits, Date.now, 5000, () => store);
+    assert.equal((await ledger.gate("claude-haiku-5-5", 10)).ok, false);
   });
 });
 

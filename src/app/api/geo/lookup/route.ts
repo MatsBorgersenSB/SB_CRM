@@ -1,10 +1,24 @@
 import { NextResponse } from "next/server";
 import { lookupAddressOSM, type OsmLookupResult } from "@/lib/geo/nominatim";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 const TTL_MS = 60_000;
 const cache = new Map<string, { expiresAt: number; value: OsmLookupResult }>();
 
 export async function GET(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const url = new URL(request.url);
   const q = url.searchParams.get("q")?.trim();
 

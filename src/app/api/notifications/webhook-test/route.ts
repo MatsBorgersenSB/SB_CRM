@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import {
   sendWebhookAlert,
   type WebhookPlatform,
@@ -7,9 +6,13 @@ import {
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
 import { isManagerOrAbove } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 /**
  * POST /api/notifications/webhook-test
@@ -17,9 +20,17 @@ import { isManagerOrAbove } from "@/lib/security/rbac";
  * Restricted to ADMIN / MANAGER.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (!isManagerOrAbove({ role })) {
+  if (!isManagerOrAbove({ role: actor.role })) {
     return NextResponse.json(
       { error: "Forbidden — webhook test requires ADMIN or MANAGER" },
       { status: 403 },
@@ -59,9 +70,8 @@ export async function POST(request: Request) {
 
     const result = await sendWebhookAlert(platform, webhookUrl, event, payload);
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "WEBHOOK_DISPATCHED",
       entityType: "Webhook",
       entityId: platform,

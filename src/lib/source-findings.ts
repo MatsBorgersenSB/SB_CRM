@@ -1,3 +1,4 @@
+import { isPublicHttpUrl as isPublicHttpUrlSafe } from "@/lib/security/safe-fetch";
 import {
   isUnderstandingFieldId,
   type UnderstandingFieldId,
@@ -40,21 +41,9 @@ export type SourceFindingPreview = {
   claims: SourceFindingClaim[];
 };
 
-const PRIVATE_HOST =
-  /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0|\[::1\]|169\.254\.)/i;
-
+/** Sync public http(s) check (literal IP / scheme). Use safeFetch before outbound GETs. */
 export function isPublicHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    if (PRIVATE_HOST.test(parsed.hostname)) return false;
-    if (parsed.hostname.endsWith(".local") || parsed.hostname.endsWith(".internal")) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  return isPublicHttpUrlSafe(value);
 }
 
 export function extractFirstUrl(raw: string): string | null {

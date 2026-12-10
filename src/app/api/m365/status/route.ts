@@ -1,34 +1,40 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
 import { getPrisma } from "@/lib/prisma";
 import { m365OAuthScopes, verifyStoredM365TokenReadable } from "@/lib/m365-client";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 import { getSharePointEnvironment } from "@/services/sharepoint/config/environment";
 
 /**
  * GET /api/m365/status — connection health for Graph + SharePoint backend.
+ * Strictly scoped to the authenticated user's `userId` (no unscoped fallback).
  */
 export async function GET() {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json(
-      { error: "Unauthorized", code: "AUTH_REQUIRED" },
-      { status: 401 },
-    );
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
   }
 
   const prisma = getPrisma();
-  const oid = session.azureOid?.trim() || null;
 
-  const integration = await prisma.externalIntegration.findFirst({
+  const active = await prisma.externalIntegration.findFirst({
     where: {
       provider: "m365_graph",
       status: "active",
-      ...(oid ? { userObjectId: oid } : {}),
+      userId: actor.userId,
     },
     orderBy: { updatedAt: "desc" },
     select: {
       id: true,
       status: true,
+      userId: true,
       userObjectId: true,
       accessToken: true,
       refreshToken: true,
@@ -38,26 +44,6 @@ export async function GET() {
     },
   });
 
-  // If oid-scoped lookup missed (legacy row without oid match), fall back once.
-  const fallback =
-    !integration && !oid
-      ? await prisma.externalIntegration.findFirst({
-          where: { provider: "m365_graph", status: "active" },
-          orderBy: { updatedAt: "desc" },
-          select: {
-            id: true,
-            status: true,
-            userObjectId: true,
-            accessToken: true,
-            refreshToken: true,
-            tokenExpiresAt: true,
-            lastSyncedAt: true,
-            updatedAt: true,
-          },
-        })
-      : null;
-
-  const active = integration ?? fallback;
   const tokenCheck = active ? verifyStoredM365TokenReadable(active) : null;
   const connected = Boolean(active && tokenCheck?.ok);
   const needsReconnect = Boolean(active && tokenCheck && !tokenCheck.ok);

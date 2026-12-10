@@ -13,8 +13,10 @@ import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
 
+import { prismaLlmSpendStore } from "./llm-budget-store";
 import {
   ResultCache,
+  attachPersistentSpendStore,
   usageLedger,
   cacheKey,
   canCachePrefix,
@@ -22,6 +24,8 @@ import {
   estimateTokens,
   priceFor,
 } from "./token-economy";
+
+attachPersistentSpendStore(prismaLlmSpendStore);
 
 export type StructuredTaskInput = {
   /** Short task id for logging, e.g. "meeting-knowledge". */
@@ -122,7 +126,7 @@ export function getDefaultTransport(): LlmTransport | null {
     const attachmentTokens = input.attachment
       ? ATTACHMENT_TOKEN_ESTIMATE[input.attachment.kind]
       : 0;
-    const gate = usageLedger.gate(
+    const gate = await usageLedger.gate(
       model,
       prefixTokens + estimateTokens(input.user) + attachmentTokens,
     );

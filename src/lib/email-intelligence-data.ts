@@ -1424,15 +1424,18 @@ export async function purgeEmailFromProject(
 export async function purgeConversationForContact(
   contactKey: string,
   conversationId: string,
+  options?: { userId?: string; allowUnscoped?: boolean },
 ): Promise<{ purged: number }> {
   const prisma = getPrisma();
   const contact = await findPrismaContactByIdOrEmail(contactKey);
   if (!contact || !conversationId.trim()) return { purged: 0 };
 
   const addresses = contactEmailsFromJson(contact.emails);
+  const scopedUserId = options?.allowUnscoped ? undefined : options?.userId?.trim();
   const messages = await prisma.emailMessageRecord.findMany({
     where: {
       conversationId,
+      ...(scopedUserId ? { userId: scopedUserId } : {}),
       OR: [
         { contactId: contact.id },
         ...(addresses.length > 0
@@ -1469,15 +1472,24 @@ export async function purgeConversationForContact(
 /**
  * Purge a whole conversation by id, for mail that has no contact on it.
  * Removes every EmailMessageRecord in the thread and blocks re-ingest. Outlook is unchanged.
+ * Non-admin callers must pass `userId` — unscoped purges are rejected.
  */
 export async function purgeConversation(
   conversationId: string,
+  options?: { userId?: string; allowUnscoped?: boolean },
 ): Promise<{ purged: number }> {
   const threadId = conversationId.trim();
   if (!threadId) return { purged: 0 };
   const prisma = getPrisma();
+  const scopedUserId = options?.allowUnscoped ? undefined : options?.userId?.trim();
+  if (!scopedUserId && !options?.allowUnscoped) {
+    throw new Error("Email purge requires a verified userId scope");
+  }
   const messages = await prisma.emailMessageRecord.findMany({
-    where: { conversationId: threadId },
+    where: {
+      conversationId: threadId,
+      ...(scopedUserId ? { userId: scopedUserId } : {}),
+    },
     select: { id: true, externalMessageId: true, conversationId: true },
   });
   if (messages.length === 0) return { purged: 0 };

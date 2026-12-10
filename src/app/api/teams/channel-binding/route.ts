@@ -4,13 +4,16 @@ import {
   getTeamsChannelBinding,
   upsertTeamsChannelBinding,
 } from "@/lib/teams-channel-binding";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { canAccessDuplicateManager } from "@/lib/permissions";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -33,8 +36,16 @@ export async function GET(request: Request) {
 
 /** POST { teamId, channelId, companyId?, projectId? } — explicit bind. */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (!canAccessDuplicateManager(role) && role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (!canAccessDuplicateManager(actor.role) && actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -51,16 +62,15 @@ export async function POST(request: Request) {
   }
 
   try {
-    const actor = resolveAuditActor(request, role);
     const binding = await upsertTeamsChannelBinding({
       teamId: body.teamId ?? "",
       channelId: body.channelId ?? "",
       companyId: body.companyId,
       projectId: body.projectId,
-      boundBy: actor.userEmail,
+      boundBy: actor.email,
     });
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "TEAMS_CHANNEL_BOUND",
       entityType: "TeamsChannelBinding",
       entityId: binding.id,
@@ -81,8 +91,16 @@ export async function POST(request: Request) {
 
 /** DELETE ?teamId=&channelId= — unbind. */
 export async function DELETE(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const { searchParams } = new URL(request.url);
@@ -93,9 +111,8 @@ export async function DELETE(request: Request) {
   }
   const ok = await deleteTeamsChannelBinding(teamId, channelId);
   if (ok) {
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "TEAMS_CHANNEL_UNBOUND",
       entityType: "TeamsChannelBinding",
       entityId: `${teamId}:${channelId}`,

@@ -6,6 +6,7 @@ import {
   type ThermalNoticeInput,
 } from "@/lib/tenders/thermalFilter";
 import {
+  assertPublicHttpsBaseUrl,
   failedSource,
   fetchJson,
   firstDate,
@@ -60,10 +61,18 @@ export async function pullDoffinNotices(now: Date = new Date()): Promise<SourceP
     );
   }
 
-  const base = (process.env.DOFFIN_API_BASE?.trim() || "https://betaapi.doffin.no/public/v2").replace(
-    /\/$/,
-    "",
-  );
+  let base: string;
+  try {
+    base = assertPublicHttpsBaseUrl(
+      process.env.DOFFIN_API_BASE?.trim() || "https://betaapi.doffin.no/public/v2",
+      "DOFFIN_API_BASE",
+    );
+  } catch (error) {
+    return failedSource(
+      "Doffin",
+      error instanceof Error ? error.message : "Invalid DOFFIN_API_BASE",
+    );
+  }
   const since = isoDate(freshnessStart(now, TENDER_FRESHNESS_DAYS));
   const query = POSITIVE_KEYWORDS.slice(0, 8).join(" ");
   const notices: ThermalNoticeInput[] = [];

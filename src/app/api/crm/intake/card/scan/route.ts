@@ -1,8 +1,11 @@
 import { getDefaultTransport, type LlmAttachment } from "@/lib/ai/llm-client";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import { PDFDocument } from "pdf-lib";
-import { getRequestRole } from "@/lib/api-auth";
 import { canCreateCompany } from "@/lib/permissions";
 import { POST as matchCard } from "../route";
 
@@ -163,7 +166,16 @@ async function runMatch(request: Request, extracted: ExtractedCard): Promise<Mat
 }
 
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canCreateCompany(role)) {
     return NextResponse.json(
       { error: "Insufficient role for business card intake" },

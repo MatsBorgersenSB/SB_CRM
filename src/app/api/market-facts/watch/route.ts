@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import { readMarketFacts } from "@/lib/market-facts-data";
 import { pullAuthoritativeMarketUpdates } from "@/lib/market-watchers/pull";
@@ -13,7 +16,16 @@ export const maxDuration = 60;
  * narrow Nordic/EU official policy/funding sources into the Market Fact Inbox.
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canUploadSmartDocs(role) && role !== "admin") {
     return NextResponse.json(
       { error: "You cannot run market watchers with this role" },

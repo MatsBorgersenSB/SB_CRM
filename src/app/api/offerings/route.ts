@@ -1,9 +1,23 @@
 import { NextResponse } from "next/server";
 import { offeringFromCustomId } from "@/lib/custom-offering";
 import { withPrismaRetry } from "@/lib/prisma";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /** Offerings people have added, recovered from opportunities that already use them. */
 export async function GET() {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   try {
     const rows = await withPrismaRetry((prisma) =>
       prisma.$queryRaw<{ id: string }[]>`

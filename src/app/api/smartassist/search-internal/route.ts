@@ -6,6 +6,10 @@ import {
   type GraphSearchResultItem,
 } from "@/lib/smartassist/graphSearch";
 import { resolveUserGraphToken } from "@/lib/smartassist/session-graph-token";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +29,16 @@ function jsonItems(items: GraphSearchResultItem[], status = 200) {
 }
 
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   let body: { query?: unknown };
   try {
     body = (await request.json()) as { query?: unknown };

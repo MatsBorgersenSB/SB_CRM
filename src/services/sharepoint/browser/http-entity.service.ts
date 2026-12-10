@@ -25,7 +25,8 @@ export class HttpSharePointEntityService<T, TCreate, TUpdate>
 {
   constructor(
     private readonly basePath: string,
-    protected readonly role: UserRole = "superuser",
+    /** Optional UI hint only — never defaults to superuser (HIGH-04). */
+    protected readonly role?: UserRole,
   ) {}
 
   private async request<TResult>(
@@ -33,13 +34,16 @@ export class HttpSharePointEntityService<T, TCreate, TUpdate>
     init?: RequestInit,
   ): Promise<TResult> {
     try {
+      const headers: HeadersInit = {
+        "Content-Type": "application/json",
+        ...init?.headers,
+      };
+      if (this.role) {
+        (headers as Record<string, string>)[AUTH_ROLE_HEADER] = this.role;
+      }
       const response = await fetch(path, {
         ...init,
-        headers: {
-          "Content-Type": "application/json",
-          [AUTH_ROLE_HEADER]: this.role,
-          ...init?.headers,
-        },
+        headers,
       });
 
       const body = await readResponseBody(response);

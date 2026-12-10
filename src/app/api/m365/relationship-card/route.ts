@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import {
   buildM365RelationshipCard,
 } from "@/lib/m365";
@@ -7,8 +8,22 @@ import { loadM365PaneContext } from "@/lib/m365/pane-context";
 import { getPrisma } from "@/lib/prisma";
 import { readProjects } from "@/lib/project-db";
 import { getProjectsForCompany } from "@/lib/project-team-utils";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export async function GET(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { searchParams } = new URL(request.url);
   const companyId = searchParams.get("companyId");
   const emails = [

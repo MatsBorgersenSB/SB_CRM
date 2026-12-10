@@ -11,6 +11,7 @@ import {
   firstDate,
   freshnessStart,
   parseBudget,
+  sanitizeTenderRawUrl,
   skippedSource,
   usDate,
   type SourcePullResult,
@@ -43,7 +44,9 @@ function mapSamOpportunity(row: Record<string, unknown>): ThermalNoticeInput | n
     submissionDeadline: deadline,
     estimatedBudget: parseBudget(row.award),
     summary: String(row.description ?? title).slice(0, 2000),
-    rawUrl: String(row.uiLink ?? `https://sam.gov/opp/${encodeURIComponent(id)}/view`),
+    rawUrl:
+      sanitizeTenderRawUrl(String(row.uiLink ?? "")) ??
+      `https://sam.gov/opp/${encodeURIComponent(id)}/view`,
     rawText: `${title}\n${String(row.description ?? "")}`,
   };
 }

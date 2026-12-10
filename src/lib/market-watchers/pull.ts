@@ -1,12 +1,12 @@
 import "server-only";
 
-import { isPublicHttpUrl } from "@/lib/source-findings";
 import { createMarketFactRecord } from "@/lib/market-facts-data";
 import {
   AUTHORITATIVE_MARKET_SOURCES,
   type AuthoritativeMarketSource,
 } from "@/lib/market-watchers/sources";
 import { extractMarketWatchCandidate } from "@/lib/market-watchers/extract";
+import { isPublicHttpUrl, safeFetch } from "@/lib/security/safe-fetch";
 
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BYTES = 750_000;
@@ -32,32 +32,20 @@ async function fetchLimitedHtml(url: string): Promise<string> {
   if (!isPublicHttpUrl(url)) {
     throw new Error("Blocked non-public source URL");
   }
-  const response = await fetch(url, {
-    redirect: "follow",
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  const result = await safeFetch(url, {
+    timeoutMs: FETCH_TIMEOUT_MS,
+    maxBytes: MAX_BYTES,
+    overflow: "truncate",
+    maxRedirects: 3,
     headers: {
       Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
       "User-Agent": "SmartCRM-MarketWatcher/1.0 (+https://standardbio.no)",
     },
   });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+  if (!result.response.ok) {
+    throw new Error(`HTTP ${result.response.status}`);
   }
-  const reader = response.body?.getReader();
-  if (!reader) return (await response.text()).slice(0, MAX_BYTES);
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (total < MAX_BYTES) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    const remaining = MAX_BYTES - total;
-    chunks.push(value.byteLength > remaining ? value.slice(0, remaining) : value);
-    total += value.byteLength;
-  }
-  void reader.cancel().catch(() => undefined);
-  return Buffer.concat(chunks).toString("utf-8");
+  return new TextDecoder("utf-8", { fatal: false }).decode(result.body);
 }
 
 export async function pullSingleAuthoritativeMarketSource(

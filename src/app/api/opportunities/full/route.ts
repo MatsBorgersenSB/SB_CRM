@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { authUserToAccountOwner } from "@/lib/company-owner";
 import {
   canCreateCompany,
@@ -9,8 +8,13 @@ import { getPrisma } from "@/lib/prisma";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import { resolvePinnedOwnerId } from "@/lib/security/rbac";
+import {
+  requireSessionActorResponse,
+  sessionActorToAuditInput,
+  type SessionActor,
+} from "@/lib/security/session-actor";
 import { scheduleOpportunitySharePointFolderProvision } from "@/lib/m365/provision-opportunity-folder";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { getServerSharePointServices } from "@/services/sharepoint/factory";
@@ -21,7 +25,7 @@ import type { CreateOpportunityInput } from "@/types/deal";
 import type { CompanyRole } from "@/types/pipeline";
 import { COMPANY_ROLES } from "@/types/pipeline";
 import type { OpportunityStage } from "@/generated/prisma";
-import type { AuthUser, UserRole } from "@/types/auth";
+import type { AuthUser } from "@/types/auth";
 
 export type FullOpportunityNewCompany = {
   name: string;
@@ -87,15 +91,11 @@ function resolveContactListRole(
   return { listRole: "Executive Sponsor", jobTitle: trimmed };
 }
 
-function actorAsAuthUser(
-  actor: ReturnType<typeof resolveAuditActor>,
-  role: UserRole,
-): AuthUser {
-  const numericId = Number(actor.userId);
+function actorAsAuthUser(actor: SessionActor): AuthUser {
   return {
-    id: Number.isFinite(numericId) ? numericId : 0,
-    displayName: actor.userName || actor.userEmail || "SmartCRM User",
-    role,
+    id: actor.numericId ?? 0,
+    displayName: actor.name || actor.email || "SmartCRM User",
+    role: actor.role,
   };
 }
 
@@ -104,7 +104,12 @@ function actorAsAuthUser(
  * + Prisma registry row + async SharePoint document folder.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
+  const gate = await requireSessionActorResponse();
+  if (gate.error) return gate.error;
+  const { actor } = gate;
+  const role = actor.role;
+  const auditActor = sessionActorToAuditInput(actor);
+
   if (!canCreateOpportunity(role)) {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden("Insufficient role to create opportunities"),
@@ -149,13 +154,13 @@ export async function POST(request: Request) {
     );
   }
 
-  const actor = resolveAuditActor(request, role);
   const salesValue =
     typeof body.salesValue === "number"
       ? body.salesValue
       : typeof body.value === "number"
         ? body.value
         : undefined;
+  const pinnedOwnerId = resolvePinnedOwnerId(actor, undefined);
 
   try {
     const { companies, contacts, deals } = getServerSharePointServices();
@@ -173,13 +178,13 @@ export async function POST(request: Request) {
         City: "TBD",
         Domain: body.newCompany?.domain?.trim() ?? "",
         Phone: "",
-        AccountOwner: authUserToAccountOwner(actorAsAuthUser(actor, role)),
+        AccountOwner: authUserToAccountOwner(actorAsAuthUser(actor)),
       });
       companyId = createdCompany.CompanyID;
       companyName = createdCompany.Title;
 
       await logAuditEvent({
-        ...actor,
+        ...auditActor,
         action: "COMPANY_CREATED",
         entityType: "Company",
         entityId: createdCompany.CompanyID,
@@ -206,11 +211,11 @@ export async function POST(request: Request) {
           Status: "Prospecting",
           RelationshipLevel: "Operational",
           Company: { CompanyID: companyId },
-          ContactOwner: authUserToAccountOwner(actorAsAuthUser(actor, role)),
+          ContactOwner: authUserToAccountOwner(actorAsAuthUser(actor)),
         };
         createdContact = await contacts.create(contactInput);
         await logAuditEvent({
-          ...actor,
+          ...auditActor,
           action: "CONTACT_CREATED",
           entityType: "Contact",
           entityId: createdContact.ContactID,
@@ -241,7 +246,7 @@ export async function POST(request: Request) {
     const deal = await deals.create(dealInput);
 
     await logAuditEvent({
-      ...actor,
+      ...auditActor,
       action: "DEAL_CREATED",
       entityType: "Deal",
       entityId: deal.id,
@@ -282,7 +287,7 @@ export async function POST(request: Request) {
             status: "active",
             types: ["Prospect"],
             city: "TBD",
-            ownerId: String(actor.userId),
+            ownerId: pinnedOwnerId,
           },
         });
         prismaCompanyId = createdPrismaCompany.id;
@@ -293,7 +298,7 @@ export async function POST(request: Request) {
           data: {
             name: title,
             companyId: prismaCompanyId,
-            ownerId: String(actor.userId || "system"),
+            ownerId: pinnedOwnerId,
             value: salesValue ?? null,
             stage: resolveStage(body.stage),
             currency: body.currency?.trim() || "EUR",

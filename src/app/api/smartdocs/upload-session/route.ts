@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { GraphAccessTokenError } from "@/lib/m365/get-graph-access-token";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import {
@@ -17,7 +20,16 @@ export const maxDuration = 60;
  * sends them to SharePoint.
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canUploadSmartDocs(role)) {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden("You cannot upload SmartDocs"),

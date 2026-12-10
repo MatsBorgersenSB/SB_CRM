@@ -2,11 +2,13 @@ import "server-only";
 
 import { type ThermalNoticeInput } from "@/lib/tenders/thermalFilter";
 import {
+  assertPublicHttpsBaseUrl,
   failedSource,
   fetchJson,
   firstDate,
   parseBudget,
   pickLocalizedText,
+  sanitizeTenderRawUrl,
   skippedSource,
   type SourcePullResult,
 } from "@/lib/tenders/source-shared";
@@ -30,18 +32,28 @@ function mapMercellNotice(row: Record<string, unknown>): ThermalNoticeInput | nu
     submissionDeadline: deadline,
     estimatedBudget: parseBudget(row.estimatedValue ?? row.value),
     summary: pickLocalizedText(row.description ?? row.summary) ?? title,
-    rawUrl: String(row.url ?? row.link ?? ""),
+    rawUrl: sanitizeTenderRawUrl(String(row.url ?? row.link ?? "")) ?? "",
     rawText: `${title}\n${pickLocalizedText(row.description ?? row.summary) ?? ""}`,
   };
 }
 
 export async function pullMercellNotices(): Promise<SourcePullResult> {
-  const endpoint = process.env.MERCELL_API_URL?.trim();
+  const endpointRaw = process.env.MERCELL_API_URL?.trim();
   const apiKey = process.env.MERCELL_API_KEY?.trim();
-  if (!endpoint || !apiKey) {
+  if (!endpointRaw || !apiKey) {
     return skippedSource(
       "Mercell",
       "Mercell search is a paid add-on. TED already covers EU/EEA notices Mercell publishes to TED. Set MERCELL_API_URL and MERCELL_API_KEY to enable the monitoring feed.",
+    );
+  }
+
+  let endpoint: string;
+  try {
+    endpoint = assertPublicHttpsBaseUrl(endpointRaw, "MERCELL_API_URL");
+  } catch (error) {
+    return failedSource(
+      "Mercell",
+      error instanceof Error ? error.message : "Invalid MERCELL_API_URL",
     );
   }
 

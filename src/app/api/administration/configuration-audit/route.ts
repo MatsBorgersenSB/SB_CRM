@@ -9,7 +9,7 @@ import {
 } from "@/lib/prisma-data";
 
 export async function GET(request: Request) {
-  const gate = requireAdminRole(request);
+  const gate = await requireAdminRole();
   if ("error" in gate) return gate.error;
 
   const [companies, pipelines, activities, commercialPackages] = await Promise.all([

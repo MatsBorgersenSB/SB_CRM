@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { listCalendarActivities } from "@/lib/calendar-activities-query";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +27,16 @@ function parseRange(request: Request): { start: Date; end: Date } | { error: str
 }
 
 export async function GET(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const range = parseRange(request);
   if ("error" in range) {
     return NextResponse.json({ error: range.error }, { status: 400 });

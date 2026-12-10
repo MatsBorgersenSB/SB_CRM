@@ -1,43 +1,72 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { resolveAuthSecret } from "@/lib/auth-env";
-import { AUTH_ROLE_HEADER } from "@/types/auth";
-import { requireAdminRole } from "./require-admin";
+import { isDbAdminActor } from "./require-admin";
+import type { SessionActor } from "./session-actor";
 
-function req(role?: string): Request {
-  const headers = new Headers();
-  if (role) headers.set(AUTH_ROLE_HEADER, role);
-  return new Request("http://localhost/api/administration/x", { headers });
+function actor(partial: Partial<SessionActor> & Pick<SessionActor, "enterpriseRole">): SessionActor {
+  return {
+    userId: partial.userId ?? "user_1",
+    numericId: partial.numericId ?? null,
+    email: partial.email ?? "admin@standard.bio",
+    name: partial.name ?? "Admin",
+    azureOid: partial.azureOid ?? null,
+    role: partial.role ?? "superuser",
+    enterpriseRole: partial.enterpriseRole,
+  };
 }
 
-describe("requireAdminRole", () => {
-  it("rejects missing role and non-admin roles with 403", () => {
-    for (const role of [undefined, "commercial", "engineer", "client_lead"]) {
-      const result = requireAdminRole(req(role));
-      assert.ok("error" in result, `role ${role} must be rejected`);
-      assert.equal(result.error.status, 403);
-    }
+describe("isDbAdminActor", () => {
+  it("allows only Prisma enterpriseRole ADMIN", () => {
+    assert.equal(isDbAdminActor(actor({ enterpriseRole: "ADMIN" })), true);
+    assert.equal(isDbAdminActor(actor({ enterpriseRole: "MANAGER", role: "commercial" })), false);
+    assert.equal(isDbAdminActor(actor({ enterpriseRole: "REP", role: "engineer" })), false);
   });
 
-  it("allows admin", () => {
-    assert.ok(!("error" in requireAdminRole(req("admin"))));
+  it("does not treat access-tier superuser alone as ADMIN without enterpriseRole", () => {
+    assert.equal(
+      isDbAdminActor(actor({ enterpriseRole: "REP", role: "superuser" })),
+      false,
+    );
   });
 });
 
 describe("resolveAuthSecret", () => {
-  it("never returns the old committed production fallback", () => {
+  it("throws in production when AUTH_SECRET / NEXTAUTH_SECRET are unset", () => {
     const env = process.env as Record<string, string | undefined>;
-    const saved = { ...env };
+    const savedNex = env.NEXTAUTH_SECRET;
+    const savedAuth = env.AUTH_SECRET;
+    const savedNode = env.NODE_ENV;
     delete env.NEXTAUTH_SECRET;
     delete env.AUTH_SECRET;
     try {
       env.NODE_ENV = "production";
-      const a = resolveAuthSecret();
-      assert.notEqual(a, "smartcrm-production-fallback-secret-2026");
-      assert.ok(a.length >= 32);
-      assert.equal(resolveAuthSecret(), a, "stable within a process");
+      assert.throws(() => resolveAuthSecret(), /AUTH_SECRET or NEXTAUTH_SECRET/);
     } finally {
-      Object.assign(env, saved);
+      if (savedNex === undefined) delete env.NEXTAUTH_SECRET;
+      else env.NEXTAUTH_SECRET = savedNex;
+      if (savedAuth === undefined) delete env.AUTH_SECRET;
+      else env.AUTH_SECRET = savedAuth;
+      env.NODE_ENV = savedNode;
+    }
+  });
+
+  it("uses the local-dev secret outside production when unset", () => {
+    const env = process.env as Record<string, string | undefined>;
+    const savedNex = env.NEXTAUTH_SECRET;
+    const savedAuth = env.AUTH_SECRET;
+    const savedNode = env.NODE_ENV;
+    delete env.NEXTAUTH_SECRET;
+    delete env.AUTH_SECRET;
+    try {
+      env.NODE_ENV = "development";
+      assert.equal(resolveAuthSecret(), "smartcrm-local-dev-secret");
+    } finally {
+      if (savedNex === undefined) delete env.NEXTAUTH_SECRET;
+      else env.NEXTAUTH_SECRET = savedNex;
+      if (savedAuth === undefined) delete env.AUTH_SECRET;
+      else env.AUTH_SECRET = savedAuth;
+      env.NODE_ENV = savedNode;
     }
   });
 });

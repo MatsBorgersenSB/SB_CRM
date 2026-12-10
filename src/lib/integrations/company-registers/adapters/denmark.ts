@@ -7,6 +7,7 @@ import type {
   RegistryAdapter,
   UnifiedEuropeanCompany,
 } from "@/lib/integrations/company-registers/types";
+import { outboundUserAgent } from "@/lib/outbound-user-agent";
 
 /** cvrapi.dk open CVR search (no auth required for light lookups). */
 type CvrApiResult = {
@@ -55,8 +56,8 @@ export const denmarkAdapter: RegistryAdapter = {
     const url = `https://cvrapi.dk/api?search=${encodeURIComponent(q)}&country=dk`;
     const data = await fetchRegistryJson<CvrApiResult | CvrApiResult[]>(url, {
       headers: {
-        // cvrapi asks for an identifying User-Agent
-        "User-Agent": "SmartCRM-StandardBio/1.0 (mats.borgersen@standard.bio)",
+        // cvrapi asks for an identifying User-Agent (shared service contact, not personal PII)
+        "User-Agent": outboundUserAgent(),
       },
     });
     if (!data || (typeof data === "object" && "error" in data && data.error)) {

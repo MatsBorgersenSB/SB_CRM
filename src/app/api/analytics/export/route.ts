@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import {
   dealsToCsv,
   filterAnalyticsDeals,
@@ -8,9 +7,13 @@ import { loadAnalyticsDeals } from "@/lib/analytics/load-analytics-deals";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
 import { canExportAnalytics } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 /**
  * GET /api/analytics/export
@@ -18,9 +21,17 @@ import { canExportAnalytics } from "@/lib/security/rbac";
  * CSV export — ADMIN / MANAGER only.
  */
 export async function GET(request: Request) {
-  const role = getRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (!canExportAnalytics({ role })) {
+  if (!canExportAnalytics({ role: actor.role })) {
     return NextResponse.json(
       { error: "Forbidden — analytics export requires ADMIN or MANAGER" },
       { status: 403 },
@@ -42,9 +53,8 @@ export async function GET(request: Request) {
     const stamp = new Date().toISOString().slice(0, 10);
     const filename = `smartcrm-pipeline-report-${stamp}.csv`;
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "ANALYTICS_REPORT_EXPORTED",
       entityType: "Analytics",
       entityId: "export",

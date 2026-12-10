@@ -8,7 +8,8 @@ import { createBrowserSharePointServices } from "@/services/sharepoint/browser";
 
 export type SyncState = "idle" | "syncing" | "synced" | "error";
 
-function getDealsService(role: UserRole = "superuser") {
+/** No client role default — session RBAC is authoritative (HIGH-04). */
+function getDealsService(role?: UserRole) {
   return createBrowserSharePointServices(role).deals;
 }
 
@@ -23,7 +24,7 @@ export async function fetchPipelines(): Promise<PipelineRow[]> {
 
 export async function createDealRecord(
   input: CreateOpportunityInput,
-  role: UserRole = "superuser",
+  role?: UserRole,
 ): Promise<PipelineRow> {
   try {
     return await getDealsService(role).create(input);
@@ -35,7 +36,7 @@ export async function createDealRecord(
 export async function syncPipelineRecord(
   id: string,
   patch: Partial<PipelineRow>,
-  role: UserRole = "superuser",
+  role?: UserRole,
 ): Promise<PipelineRow> {
   try {
     return await getDealsService(role).update(id, patch);
@@ -48,14 +49,14 @@ export async function syncPipelineField(
   id: string,
   field: EditablePipelineField,
   value: string,
-  role: UserRole = "superuser",
+  role?: UserRole,
 ): Promise<void> {
   await syncPipelineRecord(id, buildSharePointPatch(field, value), role);
 }
 
 export async function deleteDealRecord(
   id: string,
-  role: UserRole = "superuser",
+  role?: UserRole,
 ): Promise<void> {
   try {
     await getDealsService(role).delete(id);

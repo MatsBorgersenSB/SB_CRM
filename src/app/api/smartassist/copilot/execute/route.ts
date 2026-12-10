@@ -1,8 +1,22 @@
 import { NextResponse } from "next/server";
 import { executeCoPilotProposal } from "@/lib/smartassist-copilot-executor";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import type { CoPilotActionProposal } from "@/types/smartassist-copilot";
 
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   let proposal: CoPilotActionProposal;
   try {
     const body = (await request.json()) as { proposal?: CoPilotActionProposal };

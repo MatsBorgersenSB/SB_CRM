@@ -1,20 +1,31 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { buildAnalyticsOverview } from "@/lib/analytics/pipeline-analytics";
 import { loadAnalyticsDeals } from "@/lib/analytics/load-analytics-deals";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 /**
  * GET /api/analytics/overview
  * Aggregates win/loss, velocity, and weighted forecast across active/closed deals.
  */
 export async function GET(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -22,9 +33,8 @@ export async function GET(request: Request) {
     const { deals, source } = await loadAnalyticsDeals();
     const overview = buildAnalyticsOverview(deals);
 
-    const actor = resolveAuditActor(request, role);
     await logAuditEvent({
-      ...actor,
+      ...sessionActorToAuditInput(actor),
       action: "ANALYTICS_VIEWED",
       entityType: "Analytics",
       entityId: "overview",

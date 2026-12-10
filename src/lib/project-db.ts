@@ -431,7 +431,9 @@ async function propagateProjectRename(input: {
   let outlookUpdated = 0;
   let outlookFailed = 0;
   try {
-    const token = await getActiveM365AccessToken();
+    const { getOptionalSessionActor } = await import("@/lib/security/session-actor");
+    const actor = await getOptionalSessionActor().catch(() => null);
+    const token = actor?.userId ? await getActiveM365AccessToken(actor.userId) : null;
     if (token) {
       for (const message of messages) {
         try {

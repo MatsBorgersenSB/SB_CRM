@@ -1,12 +1,26 @@
 import { NextResponse } from "next/server";
 import { suggestMutualMeetingSlots } from "@/lib/m365/meeting-slot-scheduler";
 import { getPrisma } from "@/lib/prisma";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 /**
  * POST /api/m365/meeting-slots/suggest
  * Body: { durationMinutes?: number, colleagueNamesOrEmails?: string[], attendeeEmails?: string[], maxCandidates?: number }
  */
 export async function POST(request: Request) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
   try {
     const body = (await request.json().catch(() => ({}))) as {
       durationMinutes?: number;
@@ -52,6 +66,7 @@ export async function POST(request: Request) {
     }
 
     const suggestion = await suggestMutualMeetingSlots({
+      userId: actor.userId,
       durationMinutes: body.durationMinutes ?? 45,
       attendeeEmails: Array.from(resolvedEmails),
       maxCandidates: body.maxCandidates ?? 3,

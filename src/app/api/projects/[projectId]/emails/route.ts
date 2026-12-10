@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import {
   buildEmailThreadSummary,
   purgeEmailFromProject,
   readEmailsForProject,
 } from "@/lib/email-intelligence-data";
 import { readProjectById } from "@/lib/project-db";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /**
  * Project-lens Outlook mail (threads linked via projectId).
@@ -80,9 +83,17 @@ export async function DELETE(
   { params }: { params: Promise<{ projectId: string }> },
 ) {
   const { projectId } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (role === "client_lead") {
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

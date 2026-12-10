@@ -6,66 +6,47 @@ import type {
   RawMaterial,
   UpdateRawMaterialInput,
 } from "@/types/raw-material";
-import { readInventory } from "@/lib/pipeline-db";
-
-function ledgerToRawMaterial(
-  row: {
-    location: string;
-    materialType: string;
-    capacityUtilization: number;
-    currentTelemetry: string;
-    flowVelocity: string;
-    criticalStatus: RawMaterial["CriticalStatus"];
-  },
-  index: number,
-): RawMaterial {
-  return {
-    id: index + 1,
-    MaterialID: `RM-${1000 + index}`,
-    Title: row.materialType,
-    Location: row.location,
-    MaterialType: row.materialType,
-    CapacityUtilization: row.capacityUtilization,
-    CurrentTelemetry: row.currentTelemetry,
-    FlowVelocity: row.flowVelocity,
-    CriticalStatus: row.criticalStatus,
-  };
-}
+import {
+  createRawMaterial,
+  getRawMaterialById,
+  listRawMaterials,
+  readRawMaterialInventory,
+  updateRawMaterial,
+} from "@/lib/raw-materials-db";
 
 export class LocalRawMaterialsRepository
   implements
     IListRepository<RawMaterial, CreateRawMaterialInput, UpdateRawMaterialInput>
 {
-  private async all(): Promise<RawMaterial[]> {
-    const inventory = await readInventory();
-    return inventory.ledger.map(ledgerToRawMaterial);
-  }
-
   async list(page?: Parameters<typeof paginateArray>[1]) {
-    return paginateArray(await this.all(), page);
+    return paginateArray(await listRawMaterials(), page);
   }
 
   async getById(id: string | number): Promise<RawMaterial> {
-    const materials = await this.all();
-    const material = materials.find(
-      (row) => row.id === Number(id) || row.MaterialID === String(id),
-    );
+    const material = await getRawMaterialById(id);
     if (!material) throw SharePointServiceError.notFound("RawMaterial", id);
     return material;
   }
 
-  async create(): Promise<RawMaterial> {
-    throw SharePointServiceError.validation(
-      "Create raw material is not enabled in local transport",
-    );
+  async create(input: CreateRawMaterialInput): Promise<RawMaterial> {
+    try {
+      return await createRawMaterial(input);
+    } catch (error) {
+      throw SharePointServiceError.validation(
+        error instanceof Error ? error.message : "Could not create raw material",
+      );
+    }
   }
 
   async update(
     id: string | number,
     patch: UpdateRawMaterialInput,
   ): Promise<RawMaterial> {
-    const current = await this.getById(id);
-    return { ...current, ...patch };
+    try {
+      return await updateRawMaterial(id, patch);
+    } catch {
+      throw SharePointServiceError.notFound("RawMaterial", id);
+    }
   }
 
   async delete(): Promise<void> {
@@ -75,7 +56,7 @@ export class LocalRawMaterialsRepository
   }
 
   async getMetrics() {
-    const inventory = await readInventory();
+    const inventory = await readRawMaterialInventory();
     return inventory.metrics;
   }
 }

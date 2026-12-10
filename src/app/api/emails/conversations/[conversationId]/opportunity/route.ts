@@ -1,15 +1,27 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { linkConversationToOpportunity } from "@/lib/email-intelligence-data";
 import { canCreateOpportunity } from "@/lib/permissions";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /** Link a synced Outlook conversation to an opportunity the user just confirmed. */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ conversationId: string }> },
 ) {
-  const role = await resolveRequestRole(request);
-  if (!canCreateOpportunity(role)) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  if (!canCreateOpportunity(actor.role)) {
     return NextResponse.json(
       { error: "You do not have permission to attach mail to an opportunity" },
       { status: 403 },

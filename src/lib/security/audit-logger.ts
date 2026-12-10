@@ -1,6 +1,10 @@
-import type { Prisma, Role } from "@/generated/prisma";
+import type { Prisma } from "@/generated/prisma";
 import { getPrisma, withPrismaRetry } from "@/lib/prisma";
-import { toEnterpriseRole } from "@/lib/security/rbac";
+import {
+  getOptionalSessionActor,
+  sessionActorToAuditInput,
+  type SessionActor,
+} from "@/lib/security/session-actor";
 import type { UserRole } from "@/types/auth";
 
 export type AuditAction =
@@ -31,7 +35,7 @@ export type LogAuditEventInput = {
   userId: string;
   userEmail: string;
   userName?: string | null;
-  /** Existing SmartCRM access tier — used to upsert enterprise Role on User */
+  /** Existing SmartCRM access tier — recorded in metadata only; never overwrites User.role */
   accessRole?: UserRole;
   action: AuditAction;
   entityType: string;
@@ -42,33 +46,42 @@ export type LogAuditEventInput = {
 
 /**
  * Ensure a FS-013 User row exists for audit FK, then write AuditLog.
+ * NEVER overwrites User.role from request/actor claims.
  * Never throws to callers for logging failures — logs a warning instead.
  */
 export async function logAuditEvent(input: LogAuditEventInput): Promise<void> {
   try {
     await withPrismaRetry(async (prisma) => {
-      const enterpriseRole: Role = input.accessRole
-        ? toEnterpriseRole(input.accessRole)
-        : "REP";
+      const email = input.userEmail.trim().toLowerCase();
+      const createData: Prisma.UserCreateInput = {
+        email,
+        name: input.userName ?? null,
+        role: "REP",
+        accessRole: "engineer",
+        isActive: true,
+        status: "active",
+      };
+      if (
+        input.userId &&
+        !input.userId.startsWith("email:") &&
+        input.userId !== "anonymous"
+      ) {
+        createData.id = input.userId;
+      }
 
       const user = await prisma.user.upsert({
-        where: { email: input.userEmail },
-        create: {
-          id: input.userId,
-          email: input.userEmail,
-          name: input.userName ?? null,
-          role: enterpriseRole,
-        },
+        where: { email },
+        create: createData,
         update: {
           ...(input.userName != null ? { name: input.userName } : {}),
-          role: enterpriseRole,
+          // Intentionally do NOT update role / accessRole from audit traffic.
         },
       });
 
       await prisma.auditLog.create({
         data: {
           userId: user.id,
-          userEmail: input.userEmail,
+          userEmail: email,
           action: input.action,
           entityType: input.entityType,
           entityId: input.entityId,
@@ -94,25 +107,35 @@ export function clientIpFromRequest(request: Request): string | null {
   return request.headers.get("x-real-ip");
 }
 
-/** Convenience: resolve actor identity from request headers + role. */
-export function resolveAuditActor(
-  request: Request,
-  role: UserRole,
-): Pick<LogAuditEventInput, "userId" | "userEmail" | "userName" | "accessRole"> {
-  const userId =
-    request.headers.get("x-sb-user-id")?.trim() ||
-    `role:${role}`;
-  const userEmail =
-    request.headers.get("x-sb-user-email")?.trim() ||
-    `${role}@smartcrm.local`;
-  const userName = request.headers.get("x-sb-user-name")?.trim() || null;
+/**
+ * Resolve actor identity strictly from Auth.js + Prisma User.
+ * Request headers are ignored (spoofable). `role` argument is unused and kept
+ * only for call-site compatibility during the Wave 2A migration.
+ */
+export async function resolveAuditActor(
+  _request?: Request,
+  _role?: UserRole,
+): Promise<Pick<LogAuditEventInput, "userId" | "userEmail" | "userName" | "accessRole">> {
+  const actor = await getOptionalSessionActor();
+  if (actor) {
+    return sessionActorToAuditInput(actor);
+  }
 
+  // Fail soft for audit-only paths: never invent elevated identity from headers.
   return {
-    userId,
-    userEmail,
-    userName,
-    accessRole: role,
+    userId: "anonymous",
+    userEmail: "anonymous@smartcrm.local",
+    userName: null,
+    accessRole: "engineer",
   };
+}
+
+export async function resolveAuditActorOrThrow(): Promise<SessionActor> {
+  const actor = await getOptionalSessionActor();
+  if (!actor) {
+    throw new Error("Authentication required");
+  }
+  return actor;
 }
 
 /** Direct Prisma accessor for tests / admin readers. */

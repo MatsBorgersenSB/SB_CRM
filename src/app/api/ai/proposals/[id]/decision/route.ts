@@ -7,15 +7,17 @@
  */
 
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { resolveRequestRole } from "@/lib/api-auth";
 import type { ReviewDecision } from "@/lib/ai/approval-policy";
 import { decideProposal } from "@/lib/ai/knowledge-proposal-store";
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 const DECISIONS: readonly ReviewDecision[] = ["accept", "edit", "dismiss"];
 
@@ -23,8 +25,16 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -47,9 +57,8 @@ export async function POST(
   const editedStatement =
     typeof body.editedStatement === "string" ? body.editedStatement : null;
 
-  const session = await auth().catch(() => null);
   const decidedBy =
-    session?.user?.name?.trim() || session?.user?.email?.trim() || `role:${role}`;
+    actor.name?.trim() || actor.email || `role:${actor.role}`;
 
   let result;
   try {
@@ -71,9 +80,8 @@ export async function POST(
     return NextResponse.json({ error: result.reason }, { status });
   }
 
-  const actor = resolveAuditActor(request, role);
   await logAuditEvent({
-    ...actor,
+    ...sessionActorToAuditInput(actor),
     action: "KNOWLEDGE_PROPOSAL_REVIEWED",
     entityType: "KnowledgeProposal",
     entityId: id,

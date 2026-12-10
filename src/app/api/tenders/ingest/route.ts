@@ -1,12 +1,24 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { canAccessIntelligenceCenter } from "@/lib/permissions";
 import { ingestThermalTenders, parseIngestNotices } from "@/lib/tenders/ingest";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canAccessIntelligenceCenter(role)) {
     return NextResponse.json({ error: "Insufficient role to ingest tenders" }, { status: 403 });
   }

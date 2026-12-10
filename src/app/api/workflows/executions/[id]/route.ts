@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import {
   dismissWorkflowExecution,
   executeApprovedWorkflow,
@@ -7,8 +6,12 @@ import {
 import {
   clientIpFromRequest,
   logAuditEvent,
-  resolveAuditActor,
 } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -19,8 +22,16 @@ type RouteContext = {
  * Body: { action: "approve" | "dismiss" }
  */
 export async function PATCH(request: Request, context: RouteContext) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -32,12 +43,12 @@ export async function PATCH(request: Request, context: RouteContext) {
   try {
     const body = (await request.json()) as { action?: string };
     const action = body.action?.trim();
-    const actor = resolveAuditActor(request, role);
+    const auditActor = sessionActorToAuditInput(actor);
 
     if (action === "dismiss") {
       const execution = await dismissWorkflowExecution(id);
       await logAuditEvent({
-        ...actor,
+        ...auditActor,
         action: "WORKFLOW_DISMISSED",
         entityType: "WorkflowExecution",
         entityId: id,
@@ -51,9 +62,9 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
 
     if (action === "approve") {
-      const result = await executeApprovedWorkflow(id);
+      const result = await executeApprovedWorkflow(id, { userId: actor.userId });
       await logAuditEvent({
-        ...actor,
+        ...auditActor,
         action: "WORKFLOW_APPROVED",
         entityType: "WorkflowExecution",
         entityId: id,

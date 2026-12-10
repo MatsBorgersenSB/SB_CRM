@@ -78,6 +78,8 @@ export type RelationshipIntakeApproveInput = {
   enrichment?: OutlookContactEnrichment;
   /** Person who confirmed the import — becomes company and contact owner. */
   accountOwner?: SharePointPerson | null;
+  /** Authenticated SmartCRM User.id for scoped Outlook category writes. */
+  userId?: string;
   /** Optional intentional thread link after create. */
   conversationId?: string;
   opportunityId?: string | null;

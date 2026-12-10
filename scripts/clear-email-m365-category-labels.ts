@@ -32,9 +32,19 @@ async function main() {
     return;
   }
 
-  const token = await getActiveM365AccessToken();
-  if (!token) {
-    console.warn("No active M365 token — cannot strip Outlook categories.");
+  const integrations = await prisma.externalIntegration.findMany({
+    where: { provider: "m365_graph", status: "active", userId: { not: null } },
+    select: { userId: true },
+  });
+  const userIds = [
+    ...new Set(
+      integrations
+        .map((row) => row.userId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (userIds.length === 0) {
+    console.warn("No user-scoped M365 token — cannot strip Outlook categories.");
     return;
   }
 
@@ -46,19 +56,23 @@ async function main() {
 
   let stripped = 0;
   let failed = 0;
-  for (const message of messages) {
-    try {
-      const changed = await stripSmartCrmCategories(
-        token.accessToken,
-        message.externalMessageId,
-      );
-      if (changed) stripped += 1;
-    } catch {
-      failed += 1;
+  for (const userId of userIds) {
+    const token = await getActiveM365AccessToken(userId);
+    if (!token) continue;
+    for (const message of messages) {
+      try {
+        const changed = await stripSmartCrmCategories(
+          token.accessToken,
+          message.externalMessageId,
+        );
+        if (changed) stripped += 1;
+      } catch {
+        failed += 1;
+      }
     }
   }
   console.log(
-    `Outlook strip attempted on ${messages.length} synced messages: ${stripped} updated, ${failed} failed.`,
+    `Outlook strip attempted on ${messages.length} synced messages across ${userIds.length} mailbox(es): ${stripped} updated, ${failed} failed.`,
   );
 }
 

@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { completeCalendarActivity } from "@/lib/calendar-activities-query";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +11,16 @@ export async function PATCH(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const { id } = await params;
   try {
     const activity = await completeCalendarActivity(id);

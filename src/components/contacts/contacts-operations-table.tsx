@@ -13,9 +13,11 @@ import {
   type UpdateContactInput,
 } from "@/types/contact";
 import { BuyingRoleSelect } from "@/components/contacts/contact-form-fields";
+import { FormerEmployeeBadge } from "@/components/contacts/former-employee-badge";
 import { CompanyOwnerSelect } from "@/components/companies/company-owner-select";
 import { CompanyLink, ContactLink, EmailActionMenu } from "@/components/relationship/relationship-links";
 import { formatAccountOwnerDisplay, hasContactOwner } from "@/lib/company-owner";
+import { isFormerEmployeeContact } from "@/lib/contact-lifecycle-engine";
 import type { Company, SharePointPerson } from "@/types/company";
 import type { StandardBioUserRecord } from "@/types/user-access";
 import {
@@ -184,6 +186,12 @@ export function ContactsOperationsTable({
                     >
                       {getContactDisplayName(record.contact)}
                     </ContactLink>
+                    {isFormerEmployeeContact(record.contact) ? (
+                      <FormerEmployeeBadge
+                        variant="compact"
+                        companyName={record.companyName}
+                      />
+                    ) : null}
                     {record.contact.IsArchived ? (
                       <span className="shrink-0 border border-carbon-blue/15 px-1 text-[11px] uppercase tracking-wide text-carbon-blue/50">
                         Archived

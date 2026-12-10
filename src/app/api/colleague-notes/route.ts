@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
 import { notifyColleagueDirectedNote } from "@/lib/notifications/living-signals";
-import { resolveAuditActor } from "@/lib/security/audit-logger";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import type { DirectedNoteEntityKind } from "@/types/colleague-note";
 
 export const dynamic = "force-dynamic";
@@ -23,8 +25,15 @@ const MAX_ATTACHMENT_BYTES = 4_500_000;
  * JSON body may include optional linkUrl and attachment { name, contentType, contentBase64 }.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  resolveAuditActor(request, role);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
   let body: Record<string, unknown>;
   try {

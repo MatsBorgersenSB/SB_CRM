@@ -1,21 +1,32 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
-import { resolveNotificationInboxUserId } from "@/lib/notifications/living-signals";
 import {
   countUnreadForUser,
   createNotification,
   listNotificationsForUser,
 } from "@/lib/notifications/notification-service";
-import { resolveAuditActor } from "@/lib/security/audit-logger";
+import { isAdmin } from "@/lib/security/rbac";
+import {
+  requireSessionActor,
+  SessionActorError,
+  sessionActorToAuditInput,
+} from "@/lib/security/session-actor";
 
 /**
  * GET /api/notifications — active notifications for the current session user.
  * Seeds a welcome INFO notification once when the inbox is empty.
  */
 export async function GET(request: Request) {
-  const role = getRequestRole(request);
-  const actor = resolveAuditActor(request, role);
-  const userId = await resolveNotificationInboxUserId(actor);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  const userId = actor.userId;
   const view = new URL(request.url).searchParams.get("view");
 
   try {
@@ -34,7 +45,7 @@ export async function GET(request: Request) {
           "Deal wins, approvals, and team alerts will appear here. You decide what to act on.",
         type: "INFO",
         link: "/attention",
-        actor,
+        actor: sessionActorToAuditInput(actor),
       });
       notifications = await listNotificationsForUser(userId, { limit: 40 });
     }
@@ -59,8 +70,17 @@ export async function GET(request: Request) {
  * POST /api/notifications — create a notification for a user.
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -73,7 +93,7 @@ export async function POST(request: Request) {
       link?: string;
     };
 
-    const actor = resolveAuditActor(request, role);
+    const auditActor = sessionActorToAuditInput(actor);
     const title = body.title?.trim();
     const message = body.message?.trim();
     const type = body.type ?? "INFO";
@@ -85,13 +105,25 @@ export async function POST(request: Request) {
       );
     }
 
+    const requestedUserId = body.userId?.trim();
+    if (
+      requestedUserId &&
+      requestedUserId !== actor.userId &&
+      !isAdmin({ role: actor.role })
+    ) {
+      return NextResponse.json(
+        { error: "Only admins can create notifications for another user" },
+        { status: 403 },
+      );
+    }
+
     const notification = await createNotification({
-      userId: body.userId?.trim() || actor.userId,
+      userId: requestedUserId || actor.userId,
       title,
       message,
       type,
       link: body.link,
-      actor,
+      actor: auditActor,
     });
 
     return NextResponse.json({ success: true, notification }, { status: 201 });

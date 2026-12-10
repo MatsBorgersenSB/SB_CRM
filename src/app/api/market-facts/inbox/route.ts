@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
-import { auth } from "@/lib/auth";
 import { canUploadSmartDocs } from "@/lib/permissions";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { isPublicHttpUrl } from "@/lib/source-findings";
 import {
   isMarketPlaceId,
@@ -46,7 +48,16 @@ function parseStringArray(value: unknown): string[] {
  * Adds a sourced Market Fact into the human-confirmation inbox (never auto-confirmed).
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const role = actor.role;
   if (!canUploadSmartDocs(role) && role !== "admin") {
     return NextResponse.json(
       { error: "You cannot add market facts with this role" },
@@ -97,8 +108,7 @@ export async function POST(request: Request) {
     ? (offerRaw as MarketFactOfferImplication)
     : null;
 
-  const session = await auth().catch(() => null);
-  const createdBy = session?.user?.email ?? session?.user?.name ?? role;
+  const createdBy = actor.email || actor.name || role;
 
   try {
     const result = await createMarketFactRecord({

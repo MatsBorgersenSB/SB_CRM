@@ -103,7 +103,9 @@ export async function POST(
     );
   }
 
-  const organizerAuth = await resolveOrganizerAccessToken(proposal.integrationId);
+  const organizerAuth = await resolveOrganizerAccessToken({
+    integrationId: proposal.integrationId,
+  });
   const allAttendees = Array.from(
     new Set(
       [

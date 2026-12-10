@@ -137,8 +137,11 @@ function toSeed(
  */
 export async function readOutlookMessagesFromGraph(
   items: OutlookGraphLookup[],
+  userId: string,
 ): Promise<OutlookGraphMessageSeed[]> {
-  const token = await getActiveM365AccessToken();
+  const scopedUserId = userId.trim();
+  if (!scopedUserId) return [];
+  const token = await getActiveM365AccessToken(scopedUserId);
   if (!token) return [];
   const me = await fetchGraphMe(token.accessToken).catch(() => null);
   const selfEmail = (me?.mail || me?.userPrincipalName || "").trim().toLowerCase();

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { revalidatePath } from "next/cache";
-import { resolveRequestRole } from "@/lib/api-auth";
-import { resolveRegistrarAccountOwner } from "@/lib/company-owner-server";
+import { resolveActorAccountOwner } from "@/lib/company-owner-server";
 import {
   importDiscoveredContactForCompany,
   importWebsiteDiscovery,
@@ -37,12 +40,16 @@ export async function POST(request: Request) {
   }
 
   const phase = body.phase ?? "full";
-  const role = await resolveRequestRole(request);
-  const accountOwner = await resolveRegistrarAccountOwner(
-    request,
-    role,
-    body.accountOwner,
-  );
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  const accountOwner = await resolveActorAccountOwner(actor, body.accountOwner);
 
   try {
     if (phase === "company") {

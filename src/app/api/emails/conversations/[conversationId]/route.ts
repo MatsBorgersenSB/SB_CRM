@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { purgeConversation, setConversationLinks } from "@/lib/email-intelligence-data";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 function idOrNull(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
@@ -16,8 +19,17 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ conversationId: string }> },
 ) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -61,19 +73,33 @@ export async function PATCH(
 
 /**
  * Remove a conversation from SmartCRM (private / irrelevant). Outlook is not changed.
+ * Scoped to the caller's mailbox unless ADMIN/MANAGER.
  */
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ conversationId: string }> },
 ) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const { conversationId } = await params;
   try {
-    const result = await purgeConversation(conversationId);
+    const result = await purgeConversation(conversationId, {
+      userId: actor.userId,
+      allowUnscoped:
+        actor.enterpriseRole === "ADMIN" || actor.enterpriseRole === "MANAGER",
+    });
     if (result.purged === 0) {
       return NextResponse.json({ error: "No matching emails to remove" }, { status: 404 });
     }

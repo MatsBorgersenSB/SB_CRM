@@ -4,7 +4,12 @@ import {
   fetchGraphMe,
   upsertM365ExternalIntegration,
 } from "@/lib/m365-client";
-import { getAzureAdTenantId } from "@/lib/auth-env";
+import {
+  verifyAndConsumeM365OAuthState,
+  verifyGraphMeMatchesActor,
+} from "@/lib/m365/oauth-state";
+import { getAzureAdTenantId, getPinnedAzureAdTenantId } from "@/lib/auth-env";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 const STATE_COOKIE = "smartcrm_m365_oauth_state";
 const RETURN_COOKIE = "smartcrm_m365_oauth_return";
@@ -22,21 +27,38 @@ function postAuthRedirect(query: string, returnTo?: string | null): string {
 }
 
 /**
- * Microsoft OAuth callback — exchange code, load /me, persist ExternalIntegration.
+ * Microsoft OAuth callback — require authenticated SmartCRM session, verify &
+ * consume single-use user-bound OAuth state, verify Graph `/me` matches the
+ * signed-in actor, and persist ExternalIntegration scoped explicitly to `actor.userId`.
  * OAuth tokens are encrypted at rest (AES-256-GCM) inside upsertM365ExternalIntegration.
  */
 export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const code = url.searchParams.get("code");
-  const state = url.searchParams.get("state");
-  const oauthError = url.searchParams.get("error");
-  const oauthErrorDescription = url.searchParams.get("error_description");
-
   const clearState = (response: NextResponse) => {
     response.cookies.set(STATE_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
     response.cookies.set(RETURN_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
     return response;
   };
+
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return clearState(
+        NextResponse.json(
+          { error: error.message, code: "AUTH_REQUIRED" },
+          { status: error.status },
+        ),
+      );
+    }
+    throw error;
+  }
+
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const oauthError = url.searchParams.get("error");
+  const oauthErrorDescription = url.searchParams.get("error_description");
 
   const cookieHeader = request.headers.get("cookie") ?? "";
   const cookieParts = cookieHeader.split(";").map((part) => part.trim());
@@ -69,13 +91,29 @@ export async function GET(request: Request) {
     );
   }
 
-  const expectedState = cookieParts
+  const rawExpectedState = cookieParts
     .find((part) => part.startsWith(`${STATE_COOKIE}=`))
     ?.slice(STATE_COOKIE.length + 1);
+  let expectedState: string | null = null;
+  if (rawExpectedState) {
+    try {
+      expectedState = decodeURIComponent(rawExpectedState);
+    } catch {
+      expectedState = rawExpectedState;
+    }
+  }
 
-  if (!expectedState || expectedState !== state) {
+  const stateCheck = await verifyAndConsumeM365OAuthState({
+    state,
+    cookieState: expectedState,
+    actor,
+  });
+  if (!stateCheck.ok) {
     return clearState(
-      NextResponse.json({ error: "Invalid OAuth state" }, { status: 400 }),
+      NextResponse.json(
+        { error: stateCheck.error, reason: stateCheck.reason },
+        { status: stateCheck.status },
+      ),
     );
   }
 
@@ -83,10 +121,18 @@ export async function GET(request: Request) {
     // Plaintext tokens only live in-memory here; persistence encrypts via encryptToken.
     const tokens = await exchangeM365AuthCode(code);
     const me = await fetchGraphMe(tokens.accessToken);
+    const identityMatch = verifyGraphMeMatchesActor(me, actor);
+    if (!identityMatch.ok) {
+      return clearState(
+        NextResponse.json({ error: identityMatch.error }, { status: 403 }),
+      );
+    }
+
     const integration = await upsertM365ExternalIntegration({
       tokens,
+      userId: actor.userId,
       userObjectId: me.id,
-      tenantId: getAzureAdTenantId() || null,
+      tenantId: getPinnedAzureAdTenantId() ?? (getAzureAdTenantId() || null),
     });
 
     const redirect = NextResponse.redirect(

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { buildProjectSmartDocIdentityPreview } from "@/lib/smartdoc-identity";
 import { canUploadSmartDocs } from "@/lib/permissions";
 import {
@@ -14,6 +13,10 @@ import {
   type FiledSharePointSmartDoc,
 } from "@/lib/smartdoc-import";
 import { resolveCompanyForSmartDocs } from "@/lib/pipeline-db";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 import type { CreateSmartDocInput, SmartDocCategory } from "@/types/smartdoc-library";
@@ -161,9 +164,17 @@ export async function POST(
   { params }: { params: Promise<{ projectId: string }> },
 ) {
   const { projectId } = await params;
-  const role = await resolveRequestRole(request);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 
-  if (!canUploadSmartDocs(role)) {
+  if (!canUploadSmartDocs(actor.role)) {
     return sharePointErrorResponse(
       SharePointServiceError.forbidden(
         "You cannot upload SmartDocs for this project",

@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
+import {
+  verifyBotFrameworkJwt,
+  verifyBotServiceUrlMatch,
+} from "@/lib/m365/teams-bot-auth";
 
 export const dynamic = "force-dynamic";
 
 type BotActivity = {
   type?: string;
   name?: string;
+  serviceUrl?: string;
   value?: {
     messagePayload?: {
       id?: string;
@@ -20,14 +25,32 @@ type BotActivity = {
 
 /**
  * Minimal Teams bot endpoint for FS-018 message-extension task modules.
- * Opens Assign Message or Post-meeting hosts — no conversational bot.
+ * Authenticated via Azure Bot Framework Bearer JWT (OpenID/JWKS signature, issuer,
+ * Microsoft App ID audience, expiration, and optional serviceUrl binding).
  */
 export async function POST(request: Request) {
+  const authResult = await verifyBotFrameworkJwt({
+    authorizationHeader: request.headers.get("authorization"),
+  });
+  if (!authResult.ok) {
+    return NextResponse.json(
+      { error: authResult.error },
+      { status: authResult.status },
+    );
+  }
+
   let activity: BotActivity;
   try {
     activity = (await request.json()) as BotActivity;
   } catch {
     return NextResponse.json({ error: "Invalid activity" }, { status: 400 });
+  }
+
+  if (!verifyBotServiceUrlMatch(authResult.payload, activity.serviceUrl)) {
+    return NextResponse.json(
+      { error: "Activity serviceUrl does not match Bot Framework token claim" },
+      { status: 401 },
+    );
   }
 
   const origin = new URL(request.url).origin;

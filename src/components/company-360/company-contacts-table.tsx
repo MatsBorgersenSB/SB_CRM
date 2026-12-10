@@ -21,7 +21,9 @@ import {
   canReassignContactOwner,
 } from "@/lib/permissions";
 import { CompanyOwnerSelect } from "@/components/companies/company-owner-select";
+import { FormerEmployeeBadge } from "@/components/contacts/former-employee-badge";
 import { formatAccountOwnerDisplay, hasContactOwner } from "@/lib/company-owner";
+import { isFormerEmployeeContact } from "@/lib/contact-lifecycle-engine";
 import {
   buildOpportunityStakeholderRoleOptions,
   suggestOpportunityRoleForContact,
@@ -760,6 +762,9 @@ function ContactTableRow({
           >
             {getContactDisplayName(contact)}
           </ContactLink>
+          {isFormerEmployeeContact(contact) ? (
+            <FormerEmployeeBadge variant="compact" />
+          ) : null}
           {contact.IsSuspicious ? (
             <span
               className="shrink-0 border border-thermal-red/25 bg-thermal-red/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-thermal-red"
@@ -898,7 +903,9 @@ function ContactTableRow({
             </>
           )
           : "No interaction"}
-        {contact.EmploymentStatus && contact.EmploymentStatus !== "Active" ? (
+        {contact.EmploymentStatus &&
+        contact.EmploymentStatus !== "Active" &&
+        !isFormerEmployeeContact(contact) ? (
           <span className="ml-2 border border-carbon-blue/15 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue/65">
             {contact.EmploymentStatus}
           </span>

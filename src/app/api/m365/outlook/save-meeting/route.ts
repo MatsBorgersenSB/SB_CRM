@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { linkOutlookEvent } from "@/lib/calendar-linking-service";
 import {
   findSavedMeetingActivity,
@@ -10,6 +9,10 @@ import { resolveM365PaneCompany } from "@/lib/m365/pane-context";
 import { messageIdVariants, toGraphRestMessageId } from "@/lib/m365/outlook-selection";
 import { getVerifiedSessionUser } from "@/lib/m365/session-graph-user";
 import { getPrisma } from "@/lib/prisma";
+import {
+  requireSessionActor,
+  SessionActorError,
+} from "@/lib/security/session-actor";
 
 /**
  * Outlook add-in adapter for mail-based meeting invitations/responses.
@@ -20,8 +23,16 @@ import { getPrisma } from "@/lib/prisma";
  * POST { contactId?, contactIds?, companyId?, companyIds?, opportunityId?, projectId?, email?, confirmConfidential?, seed: { externalMessageId, conversationId, subject } }
  */
 export async function GET(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -79,8 +90,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

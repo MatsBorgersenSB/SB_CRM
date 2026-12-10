@@ -13,8 +13,10 @@ import {
   ProjectLink,
 } from "@/components/relationship/relationship-links";
 import { BuyingRoleSelect } from "@/components/contacts/contact-form-fields";
+import { FormerEmployeeBadge } from "@/components/contacts/former-employee-badge";
 import { CompanyOwnerSelect } from "@/components/companies/company-owner-select";
 import { ActionableField, IconLabel, SmartCRMIcon } from "@/components/ui/smartcrm-icon";
+import { isFormerEmployeeContact } from "@/lib/contact-lifecycle-engine";
 import type { PipelineRow } from "@/types/pipeline";
 import { opportunityPublicCode } from "@/types/pipeline";
 import type { ContactProjectRole } from "@/lib/project-team-utils";
@@ -51,8 +53,8 @@ const ACTION_SECONDARY =
 
 /**
  * Contact 360 hero — who, what matters, what next.
- * No status aside: last touch lives in the verdict, employment in the "···" menu,
- * and buying role is the one thing worth fixing here, so it is a selector.
+ * Last touch lives in the verdict, employment controls in the "···" menu (with a hero
+ * badge when marked Former Employee), and buying role is a selector.
  */
 export function Contact360Header({
   contact,
@@ -111,50 +113,61 @@ export function Contact360Header({
   const email = contact.Email?.trim() ?? "";
   const firstName = contact.FirstName?.trim() || displayName.split(" ")[0] || displayName;
   const meetingSubject = `${companyName} × Standard Bio`;
+  const formerEmployee = isFormerEmployeeContact(contact);
 
   return (
     <div className="border border-carbon-blue/10 bg-white p-4">
       <div className="min-w-0">
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="flex min-w-0 items-center gap-2.5 text-2xl font-semibold tracking-tight text-carbon-blue xl:text-[1.85rem]">
-            <SmartCRMIcon name="contact" size="lg" label="Contact" />
-            <span className="truncate">{displayName}</span>
-            {contact.IsArchived ? (
-              <span className="shrink-0 border border-carbon-blue/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue/65">
-                Archived
-              </span>
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-start md:gap-8">
+            <div className={`min-w-0 ${formerEmployee ? "md:max-w-xl md:flex-1" : "flex-1"}`}>
+              <h1 className="flex min-w-0 items-center gap-2.5 text-2xl font-semibold tracking-tight text-carbon-blue xl:text-[1.85rem]">
+                <SmartCRMIcon name="contact" size="lg" label="Contact" />
+                <span className="truncate">{displayName}</span>
+                {contact.IsArchived ? (
+                  <span className="shrink-0 border border-carbon-blue/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-carbon-blue/65">
+                    Archived
+                  </span>
+                ) : null}
+              </h1>
+
+              <p className="mt-2 text-sm text-carbon-blue/65">{position}</p>
+
+              <p className="mt-1.5 text-sm text-carbon-blue/60">
+                <CompanyLink companyId={companyId} className="font-medium hover:text-upcycle-orange">
+                  {companyName}
+                </CompanyLink>
+              </p>
+
+              <div className="mt-3 flex flex-col gap-1.5 text-[13px] text-carbon-blue/65">
+                {contact.Email ? (
+                  <ActionableField icon="email">
+                    <EmailActionMenu
+                      email={contact.Email}
+                      contactId={contact.ContactID}
+                      companyId={companyId}
+                    />
+                  </ActionableField>
+                ) : (
+                  <p className="text-carbon-blue/65">No email on file</p>
+                )}
+                {phone ? (
+                  <ActionableField icon="phone">
+                    <PhoneActionMenu phone={phone} />
+                  </ActionableField>
+                ) : (
+                  <p className="text-carbon-blue/65">No phone on file</p>
+                )}
+              </div>
+            </div>
+
+            {formerEmployee ? (
+              <div className="shrink-0 md:self-center">
+                <FormerEmployeeBadge companyName={companyName} />
+              </div>
             ) : null}
-          </h1>
+          </div>
           {trailing ? <div className="shrink-0 pt-1">{trailing}</div> : null}
-        </div>
-
-        <p className="mt-2 text-sm text-carbon-blue/65">{position}</p>
-
-        <p className="mt-1.5 text-sm text-carbon-blue/60">
-          <CompanyLink companyId={companyId} className="font-medium hover:text-upcycle-orange">
-            {companyName}
-          </CompanyLink>
-        </p>
-
-        <div className="mt-3 flex flex-col gap-1.5 text-[13px] text-carbon-blue/65">
-          {contact.Email ? (
-            <ActionableField icon="email">
-              <EmailActionMenu
-                email={contact.Email}
-                contactId={contact.ContactID}
-                companyId={companyId}
-              />
-            </ActionableField>
-          ) : (
-            <p className="text-carbon-blue/65">No email on file</p>
-          )}
-          {phone ? (
-            <ActionableField icon="phone">
-              <PhoneActionMenu phone={phone} />
-            </ActionableField>
-          ) : (
-            <p className="text-carbon-blue/65">No phone on file</p>
-          )}
         </div>
 
         {verdict ? (

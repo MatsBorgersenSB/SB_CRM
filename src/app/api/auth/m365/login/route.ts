@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { randomBytes } from "node:crypto";
-import { auth } from "@/lib/auth";
 import { buildM365AuthorizationUrl } from "@/lib/m365-client";
+import { issueM365OAuthState } from "@/lib/m365/oauth-state";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 const STATE_COOKIE = "smartcrm_m365_oauth_state";
 const RETURN_COOKIE = "smartcrm_m365_oauth_return";
@@ -18,22 +18,27 @@ function sanitizeReturnTo(raw: string | null): string | null {
  * Scopes: Mail + Calendar + SharePoint/Files (see m365OAuthScopes).
  */
 export async function GET(request: Request) {
-  const session = await auth();
-  if (!session?.user) {
-    const origin = new URL(request.url).origin;
-    const signIn = new URL("/auth/signin", origin);
-    signIn.searchParams.set("callbackUrl", "/api/auth/m365/login");
-    return NextResponse.redirect(signIn);
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      const origin = new URL(request.url).origin;
+      const signIn = new URL("/auth/signin", origin);
+      signIn.searchParams.set("callbackUrl", "/api/auth/m365/login");
+      return NextResponse.redirect(signIn);
+    }
+    throw error;
   }
 
   try {
-    const state = randomBytes(24).toString("hex");
+    const { state } = await issueM365OAuthState(actor);
     const reqUrl = new URL(request.url);
     const prompt = reqUrl.searchParams.get("prompt");
     const returnTo = sanitizeReturnTo(reqUrl.searchParams.get("returnTo"));
     const url = buildM365AuthorizationUrl(state, {
       ...(prompt === "consent" ? { prompt: "consent" as const } : {}),
-      loginHint: session.user.email ?? undefined,
+      loginHint: actor.email || undefined,
     });
     const response = NextResponse.redirect(url);
     const secure =

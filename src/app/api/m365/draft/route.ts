@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { getRequestRole } from "@/lib/api-auth";
-import { auth } from "@/lib/auth";
 import {
+  assertM365IntegrationOwnership,
   createM365DraftEmail,
   generateOutlookDeepLink,
   getAccessTokenForIntegration,
   getActiveM365AccessToken,
   outlookDraftComposeHref,
 } from "@/lib/m365-client";
-import { getSessionAzureOid } from "@/lib/m365/session-graph-user";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 import { htmlToPlainTextPreview } from "@/lib/mail-creation-helpers";
 import {
   logCreatedMailRecord,
@@ -31,8 +30,20 @@ import {
  * linked to the associated opportunity/project, company(ies), and contact(s).
  */
 export async function POST(request: Request) {
-  const role = getRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -74,17 +85,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const session = await auth().catch(() => null);
-    const sessionSenderEmail =
-      session?.user?.email?.trim().toLowerCase() || null;
+    const sessionSenderEmail = actor.email || null;
 
     let integrationId = body.integrationId?.trim() || null;
     if (integrationId) {
-      const token = await getAccessTokenForIntegration(integrationId);
+      const ownership = await assertM365IntegrationOwnership(integrationId, actor.userId);
+      if (!ownership.ok) {
+        return NextResponse.json(
+          { error: ownership.error },
+          { status: ownership.status },
+        );
+      }
+      const token = await getAccessTokenForIntegration(integrationId, {
+        expectedUserId: actor.userId,
+      });
       if (!token) integrationId = null;
     } else {
-      const oid = await getSessionAzureOid().catch(() => undefined);
-      const active = await getActiveM365AccessToken(oid).catch(() => null);
+      const active = await getActiveM365AccessToken(actor.userId).catch(() => null);
       integrationId = active?.integrationId ?? null;
     }
 
@@ -93,6 +110,7 @@ export async function POST(request: Request) {
     if (integrationId) {
       const draft = await createM365DraftEmail({
         integrationId,
+        userId: actor.userId,
         toEmail: toHeader,
         toEmails: associations.toEmails,
         ccEmails: associations.ccEmails,

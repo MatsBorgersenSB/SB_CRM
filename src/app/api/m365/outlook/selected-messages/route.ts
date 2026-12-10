@@ -1,15 +1,27 @@
 import { NextResponse } from "next/server";
-import { resolveRequestRole } from "@/lib/api-auth";
 import { getActiveM365AccessToken } from "@/lib/m365-client";
 import { readOutlookMessagesFromGraph } from "@/lib/m365/outlook-selected-message-graph";
+import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 /**
  * Read sender and conversation for mails the user checked in Outlook.
  * POST { items: [{ itemId, alternateItemId?, internetMessageId? }] }
  */
 export async function POST(request: Request) {
-  const role = await resolveRequestRole(request);
-  if (role === "client_lead") {
+  let actor;
+  try {
+    actor = await requireSessionActor();
+  } catch (error) {
+    if (error instanceof SessionActorError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+
+  if (actor.role === "client_lead") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -22,11 +34,11 @@ export async function POST(request: Request) {
       }>;
     };
     const items = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
-    const token = await getActiveM365AccessToken();
+    const token = await getActiveM365AccessToken(actor.userId);
     if (!token) {
       return NextResponse.json({ messages: [], needsMicrosoftConsent: true });
     }
-    const messages = await readOutlookMessagesFromGraph(items);
+    const messages = await readOutlookMessagesFromGraph(items, actor.userId);
     return NextResponse.json({ messages, needsMicrosoftConsent: false });
   } catch (error) {
     console.error("[m365 outlook selected-messages POST]", error);

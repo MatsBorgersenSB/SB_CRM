@@ -9,6 +9,7 @@ import {
   type ColleagueOwnerRecord,
 } from "@/lib/company-owner";
 import { resolveAuditActor } from "@/lib/security/audit-logger";
+import type { SessionActor } from "@/lib/security/session-actor";
 import { readUsers } from "@/lib/users-access-db";
 import type { AuthUser, UserRole } from "@/types/auth";
 import type { SharePointPerson } from "@/types/company";
@@ -22,7 +23,7 @@ export async function resolveRequestAuthUser(
   request: Request,
   role: UserRole,
 ): Promise<AuthUser> {
-  const actor = resolveAuditActor(request, role);
+  const actor = await resolveAuditActor(request, role);
   let sessionName = "";
   let sessionEmail = "";
   try {
@@ -110,6 +111,8 @@ export async function enrichCompaniesOwners<
 /**
  * Default Account Owner = the person registering the company.
  * An explicit picker value always wins.
+ *
+ * @deprecated Prefer `resolveActorAccountOwner` — this path still trusts request headers via resolveAuditActor.
  */
 export async function resolveRegistrarAccountOwner(
   request: Request,
@@ -147,4 +150,47 @@ export async function resolveRegistrarAccountOwner(
   }
 
   return fromSession;
+}
+
+/**
+ * Pin AccountOwner / ContactOwner / ActivityOwner to the verified session actor.
+ * Client-supplied `explicit` is honoured only for ADMIN/MANAGER.
+ */
+export async function resolveActorAccountOwner(
+  actor: SessionActor,
+  explicit?: SharePointPerson | null,
+): Promise<SharePointPerson> {
+  const directory = await colleagueDirectory();
+  const mayAssignExplicit =
+    actor.enterpriseRole === "ADMIN" || actor.enterpriseRole === "MANAGER";
+
+  if (mayAssignExplicit && explicit && (explicit.Title?.trim() || explicit.Id > 0)) {
+    const matchedExplicit = matchColleagueOwner(
+      {
+        email: explicit.Email ?? null,
+        displayName: explicit.Title,
+        id: explicit.Id > 0 ? explicit.Id : null,
+      },
+      directory,
+    );
+    if (matchedExplicit) return matchedExplicit;
+    if (explicit.Title?.trim()) return explicit;
+  }
+
+  const matched = matchColleagueOwner(
+    {
+      email: actor.email,
+      displayName: actor.name,
+      id: actor.numericId != null && actor.numericId > 0 ? actor.numericId : null,
+    },
+    directory,
+  );
+  if (matched) return matched;
+
+  return authUserToAccountOwner({
+    id: actor.numericId != null && actor.numericId > 0 ? actor.numericId : 0,
+    displayName: actor.name?.trim() || actor.email,
+    email: actor.email,
+    role: actor.role,
+  });
 }
