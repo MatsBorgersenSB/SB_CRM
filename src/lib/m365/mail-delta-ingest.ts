@@ -1,5 +1,7 @@
 import "server-only";
 
+import { Prisma } from "@/generated/prisma";
+import { getPinnedAzureAdTenantId } from "@/lib/auth-env";
 import { getPrisma } from "@/lib/prisma";
 import { isInternalEmail } from "@/lib/domain-rules";
 import { emailsIncludeAddress } from "@/lib/entity-route-utils";
@@ -32,6 +34,9 @@ import {
   doesSentMessageMatchLoggedDraft,
   SMARTCRM_COMPOSE_ID_PREFIX,
 } from "@/lib/mail-creation-helpers";
+
+/** Bound per-folder page fan-out so serverless timeouts do not lose delta progress. */
+const MAX_DELTA_PAGES_PER_FOLDER = 10;
 
 export type MailSyncIntegrationResult = {
   integrationId: string;
@@ -449,13 +454,17 @@ async function upsertGraphMessage(input: {
   message: GraphMailMessage;
   mailboxEmail: string;
   accessToken: string;
+  integrationId: string;
+  userId: string | null;
   preloadedContacts?: PreloadedContactRow[];
 }): Promise<"upserted" | "skipped"> {
   const externalMessageId = input.message.id?.trim();
   if (!externalMessageId) return "skipped";
 
   if (input.message["@removed"]) {
-    await markEmailDeletedInSource(externalMessageId);
+    await markEmailDeletedInSource(externalMessageId, new Date(), {
+      integrationId: input.integrationId,
+    });
     return "upserted";
   }
 
@@ -496,6 +505,10 @@ async function upsertGraphMessage(input: {
       input.message.bodyPreview,
     ),
   );
+  const ownershipData = {
+    integrationId: input.integrationId,
+    ...(input.userId ? { userId: input.userId } : {}),
+  };
   const contentData = {
     conversationId,
     subject: input.message.subject?.trim() || "(no subject)",
@@ -517,12 +530,21 @@ async function upsertGraphMessage(input: {
     where: { externalMessageId },
     select: {
       id: true,
+      integrationId: true,
       opportunityId: true,
       projectId: true,
       projectName: true,
       m365CategoryName: true,
     },
   });
+
+  // Never mutate another mailbox/integration's row on externalMessageId collision.
+  if (
+    existing?.integrationId &&
+    existing.integrationId !== input.integrationId
+  ) {
+    return "skipped";
+  }
 
   // Reconcile a SmartCRM-logged draft/compose placeholder when Outlook moves it to SentItems
   // (Exchange assigns a new Graph message id on send while keeping conversationId).
@@ -531,6 +553,7 @@ async function upsertGraphMessage(input: {
     const candidateDrafts = await prisma.emailMessageRecord
       .findMany({
         where: {
+          integrationId: input.integrationId,
           isOutbound: true,
           isDeletedInSource: false,
           OR: [
@@ -576,6 +599,7 @@ async function upsertGraphMessage(input: {
     if (matchedDraft) {
       existing = {
         id: matchedDraft.id,
+        integrationId: input.integrationId,
         opportunityId: matchedDraft.opportunityId,
         projectId: matchedDraft.projectId,
         projectName: matchedDraft.projectName,
@@ -598,6 +622,7 @@ async function upsertGraphMessage(input: {
       where: { id: existing.id },
       data: {
         ...(reconciledDraft ? { externalMessageId } : {}),
+        ...ownershipData,
         ...contentData,
         ...(contactId ? { contactId } : {}),
       },
@@ -627,31 +652,93 @@ async function upsertGraphMessage(input: {
       outlookCategories: input.message.categories,
       isOutbound,
     });
-    const created = await prisma.emailMessageRecord.create({
-      data: {
-        externalMessageId,
-        ...contentData,
-        contactId: attribution.contactId ?? contactId,
-        opportunityId: attribution.opportunityId,
-        projectId: attribution.projectId,
-        projectName: attribution.projectName,
-        // Only persist category label when the thread was intentionally tagged.
-        m365CategoryName: intentional.apply
-          ? intentional.categoryName ?? null
-          : null,
-        sentiment,
-      },
-    });
-    recordId = created.id;
-    linkedOpportunityId = attribution.opportunityId;
-    linkedProjectId = attribution.projectId;
-    linkedProjectName = attribution.projectName;
-    opportunityName = attribution.opportunityName;
-    existingCategoryName = intentional.apply
-      ? intentional.categoryName ?? null
-      : null;
+    const createData = {
+      externalMessageId,
+      ...ownershipData,
+      ...contentData,
+      contactId: attribution.contactId ?? contactId,
+      opportunityId: attribution.opportunityId,
+      projectId: attribution.projectId,
+      projectName: attribution.projectName,
+      // Only persist category label when the thread was intentionally tagged.
+      m365CategoryName: intentional.apply
+        ? intentional.categoryName ?? null
+        : null,
+      sentiment,
+    };
 
-    if (!isOutbound) {
+    let created: {
+      id: string;
+      contactId: string | null;
+      opportunityId: string | null;
+      projectId: string | null;
+      projectName: string | null;
+    };
+    let createdFresh = true;
+    try {
+      created = await prisma.emailMessageRecord.create({
+        data: createData,
+        select: {
+          id: true,
+          contactId: true,
+          opportunityId: true,
+          projectId: true,
+          projectName: true,
+        },
+      });
+    } catch (error) {
+      if (
+        !(
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        )
+      ) {
+        throw error;
+      }
+      // Concurrent cron/webhook tick already inserted this Graph message id.
+      const raced = await prisma.emailMessageRecord.findUnique({
+        where: { externalMessageId },
+        select: {
+          id: true,
+          integrationId: true,
+          opportunityId: true,
+          projectId: true,
+          projectName: true,
+          m365CategoryName: true,
+          contactId: true,
+        },
+      });
+      if (
+        !raced ||
+        (raced.integrationId && raced.integrationId !== input.integrationId)
+      ) {
+        return "skipped";
+      }
+      await prisma.emailMessageRecord.update({
+        where: { id: raced.id },
+        data: {
+          ...ownershipData,
+          ...contentData,
+          ...(contactId ? { contactId } : {}),
+        },
+      });
+      created = raced;
+      createdFresh = false;
+      existingCategoryName = raced.m365CategoryName;
+    }
+
+    recordId = created.id;
+    linkedOpportunityId = created.opportunityId ?? attribution.opportunityId;
+    linkedProjectId = created.projectId ?? attribution.projectId;
+    linkedProjectName = created.projectName ?? attribution.projectName;
+    opportunityName = attribution.opportunityName;
+    if (existingCategoryName == null) {
+      existingCategoryName = intentional.apply
+        ? intentional.categoryName ?? null
+        : null;
+    }
+
+    if (!isOutbound && createdFresh) {
       void notifyInboundMail({
         recordId: created.id,
         subject: contentData.subject,
@@ -699,6 +786,7 @@ export async function syncMailDeltaForIntegration(
     where: { id: integrationId },
     select: {
       id: true,
+      userId: true,
       status: true,
       provider: true,
       deltaSyncToken: true,
@@ -743,6 +831,18 @@ export async function syncMailDeltaForIntegration(
     let upserted = 0;
     let tombstoned = 0;
 
+    const checkpointDeltaToken = async (state: DualDeltaTokenState) => {
+      const serializedToken = serializeDeltaSyncToken(state);
+      await prisma.externalIntegration.update({
+        where: { id: integrationId },
+        data: {
+          ...(serializedToken ? { deltaSyncToken: serializedToken } : {}),
+          lastSyncedAt: new Date(),
+          status: "active",
+        },
+      });
+    };
+
     const syncFolderStream = async (
       folder: "inbox" | "sentitems",
       initialCursor: string | null,
@@ -751,7 +851,7 @@ export async function syncMailDeltaForIntegration(
       let safety = 0;
       let latestDeltaLink = initialCursor;
 
-      while (safety < 40) {
+      while (safety < MAX_DELTA_PAGES_PER_FOLDER) {
         safety += 1;
         pages += 1;
         const page = await fetchMailDelta(accessToken, cursor, folder);
@@ -759,7 +859,9 @@ export async function syncMailDeltaForIntegration(
         for (const message of page.value) {
           if (message["@removed"]) {
             if (message.id) {
-              await markEmailDeletedInSource(message.id);
+              await markEmailDeletedInSource(message.id, new Date(), {
+                integrationId,
+              });
               tombstoned += 1;
             }
             continue;
@@ -768,18 +870,25 @@ export async function syncMailDeltaForIntegration(
             message,
             mailboxEmail,
             accessToken,
+            integrationId,
+            userId: integration.userId,
             preloadedContacts,
           });
           if (result === "upserted") upserted += 1;
         }
 
         if (page.nextLink) {
+          latestDeltaLink = page.nextLink;
+          tokenState[folder] = page.nextLink;
+          await checkpointDeltaToken(tokenState);
           cursor = page.nextLink;
           continue;
         }
 
         if (page.deltaLink) {
           latestDeltaLink = page.deltaLink;
+          tokenState[folder] = page.deltaLink;
+          await checkpointDeltaToken(tokenState);
         }
         break;
       }
@@ -789,7 +898,10 @@ export async function syncMailDeltaForIntegration(
 
     tokenState.inbox = await syncFolderStream("inbox", tokenState.inbox);
     try {
-      tokenState.sentitems = await syncFolderStream("sentitems", tokenState.sentitems);
+      tokenState.sentitems = await syncFolderStream(
+        "sentitems",
+        tokenState.sentitems,
+      );
     } catch (sentError) {
       console.warn(
         "[mail-delta-ingest] sentitems delta sync skipped:",
@@ -797,15 +909,7 @@ export async function syncMailDeltaForIntegration(
       );
     }
 
-    const serializedToken = serializeDeltaSyncToken(tokenState);
-    await prisma.externalIntegration.update({
-      where: { id: integrationId },
-      data: {
-        ...(serializedToken ? { deltaSyncToken: serializedToken } : {}),
-        lastSyncedAt: new Date(),
-        status: "active",
-      },
-    });
+    await checkpointDeltaToken(tokenState);
 
     try {
       await ensureMailInboxSubscription(integrationId, accessToken);
@@ -816,7 +920,10 @@ export async function syncMailDeltaForIntegration(
       );
     }
 
-    const scrubbed = await scrubUnintentionalOutlookCategories(accessToken);
+    const scrubbed = await scrubUnintentionalOutlookCategories(
+      accessToken,
+      integrationId,
+    );
     if (scrubbed > 0) {
       console.info(
         `[mail-delta-ingest] scrubbed ${scrubbed} unintentional Outlook categories`,
@@ -847,15 +954,18 @@ export async function syncMailDeltaForIntegration(
 /**
  * Remove SmartCRM Outlook categories that were never intentionally set
  * (legacy sync painted "SmartCRM" / "SmartCRM / VEAS…" on unrelated mail).
+ * Scoped strictly to the owning integration — never a global cross-tenant scrub.
  */
 async function scrubUnintentionalOutlookCategories(
   accessToken: string,
+  integrationId: string,
 ): Promise<number> {
   const prisma = getPrisma();
 
-  // Drop legacy DB labels that lack the intent: marker.
+  // Drop legacy DB labels that lack the intent: marker — this mailbox only.
   await prisma.emailMessageRecord.updateMany({
     where: {
+      integrationId,
       m365CategoryName: { not: null },
       NOT: { m365CategoryName: { startsWith: "intent:" } },
     },
@@ -869,14 +979,18 @@ async function scrubUnintentionalOutlookCategories(
       25,
     );
     for (const message of polluted) {
-      const record = await prisma.emailMessageRecord.findUnique({
-        where: { externalMessageId: message.id },
+      const record = await prisma.emailMessageRecord.findFirst({
+        where: {
+          externalMessageId: message.id,
+          integrationId,
+        },
         select: { m365CategoryName: true },
       });
       if (isIntentionalCategoryLabel(record?.m365CategoryName)) {
         continue;
       }
       try {
+        // Token is mailbox-scoped; stripping Graph categories only affects this user.
         const changed = await stripSmartCrmCategories(
           accessToken,
           message.id,
@@ -899,11 +1013,16 @@ async function scrubUnintentionalOutlookCategories(
   return scrubbed;
 }
 
-/** Sync all active M365 Graph integrations (cron). */
+/** Sync all active M365 Graph integrations (cron), scoped to the pinned Entra tenant. */
 export async function syncAllConnectedMailboxes(): Promise<MailSyncSummary> {
   const prisma = getPrisma();
+  const pinnedTenantId = getPinnedAzureAdTenantId();
   const integrations = await prisma.externalIntegration.findMany({
-    where: { provider: "m365_graph", status: "active" },
+    where: {
+      provider: "m365_graph",
+      status: "active",
+      ...(pinnedTenantId ? { tenantId: pinnedTenantId } : {}),
+    },
     select: { id: true },
     orderBy: { updatedAt: "desc" },
   });

@@ -1,7 +1,9 @@
 import "server-only";
 
+import { Prisma } from "@/generated/prisma";
 import { getPrisma } from "@/lib/prisma";
 import { classifyThermalNotice } from "@/lib/tenders/classifier";
+import { sanitizeTenderRawUrl } from "@/lib/tenders/source-shared";
 import {
   qualifyThermalNotice,
   type ThermalFilterRejectReason,
@@ -61,7 +63,7 @@ export function parseIngestNotices(body: unknown): ThermalNoticeInput[] {
       submissionDeadline: row.submissionDeadline as string | Date,
       estimatedBudget: asOptionalNumber(row.estimatedBudget),
       summary: typeof row.summary === "string" ? row.summary : null,
-      rawUrl: typeof row.rawUrl === "string" ? row.rawUrl : null,
+      rawUrl: sanitizeTenderRawUrl(typeof row.rawUrl === "string" ? row.rawUrl : null),
       rawText: typeof row.rawText === "string" ? row.rawText : null,
     });
   }
@@ -93,12 +95,7 @@ export async function ingestThermalTenders(
       continue;
     }
 
-    const classification = await classifyThermalNotice(notice, filtered);
-    if (!classification.qualified || classification.confidence < CLASSIFIER_THRESHOLD) {
-      summary.classifierRejected += 1;
-      continue;
-    }
-
+    // Dedup BEFORE LLM classification — avoid burning tokens on re-runs.
     const existing = await prisma.tender.findUnique({
       where: { externalId: notice.externalId },
       select: { id: true },
@@ -108,28 +105,45 @@ export async function ingestThermalTenders(
       continue;
     }
 
-    const created = await prisma.tender.create({
-      data: {
-        externalId: notice.externalId,
-        source: notice.source,
-        title: notice.title,
-        authorityName: notice.authorityName,
-        country: notice.country,
-        publicationDate: filtered.publicationDate,
-        submissionDeadline: filtered.submissionDeadline,
-        estimatedBudget: notice.estimatedBudget ?? null,
-        sectorTag: classification.sectorTag,
-        technologyType: classification.technologyType,
-        summary: classification.summary,
-        rawUrl: notice.rawUrl ?? null,
-        status: "PENDING",
-        classifierConfidence: classification.confidence,
-      },
-      select: { id: true },
-    });
+    const classification = await classifyThermalNotice(notice, filtered);
+    if (!classification.qualified || classification.confidence < CLASSIFIER_THRESHOLD) {
+      summary.classifierRejected += 1;
+      continue;
+    }
 
-    summary.saved += 1;
-    summary.savedIds.push(created.id);
+    try {
+      const created = await prisma.tender.create({
+        data: {
+          externalId: notice.externalId,
+          source: notice.source,
+          title: notice.title,
+          authorityName: notice.authorityName,
+          country: notice.country,
+          publicationDate: filtered.publicationDate,
+          submissionDeadline: filtered.submissionDeadline,
+          estimatedBudget: notice.estimatedBudget ?? null,
+          sectorTag: classification.sectorTag,
+          technologyType: classification.technologyType,
+          summary: classification.summary,
+          rawUrl: sanitizeTenderRawUrl(notice.rawUrl),
+          status: "PENDING",
+          classifierConfidence: classification.confidence,
+        },
+        select: { id: true },
+      });
+
+      summary.saved += 1;
+      summary.savedIds.push(created.id);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        summary.skippedExisting += 1;
+        continue;
+      }
+      throw error;
+    }
   }
 
   return summary;

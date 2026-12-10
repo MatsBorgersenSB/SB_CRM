@@ -1339,10 +1339,16 @@ export async function readEmailsForCompany(
 export async function markEmailDeletedInSource(
   externalMessageId: string,
   deletedAt: Date = new Date(),
+  options?: { integrationId?: string | null },
 ): Promise<void> {
   const prisma = getPrisma();
   await prisma.emailMessageRecord.updateMany({
-    where: { externalMessageId },
+    where: {
+      externalMessageId,
+      ...(options?.integrationId
+        ? { integrationId: options.integrationId }
+        : {}),
+    },
     data: {
       isDeletedInSource: true,
       deletedAtInSource: deletedAt,
@@ -1580,6 +1586,7 @@ export async function setConversationLinksForContact(
   conversationId: string,
   links: ConversationLinksInput,
   options?: {
+    userId?: string;
     seedMessage?: {
       externalMessageId: string;
       subject?: string;
@@ -1623,6 +1630,7 @@ async function applyConversationLinks(
   conversationId: string,
   links: ConversationLinksInput,
   options?: {
+    userId?: string;
     seedMessage?: {
       externalMessageId: string;
       subject?: string;
@@ -1841,12 +1849,14 @@ async function applyConversationLinks(
     data: { m365CategoryName: storedCategoryName },
   });
 
-  // Push intentional tag (or strip) to Outlook for every message we can reach.
+  // Push intentional tag (or strip) to Outlook for every message we can reach (strictly scoped to caller's userId).
   const graphMessages = await prisma.emailMessageRecord.findMany({
     where: { conversationId },
     select: { externalMessageId: true },
   });
-  const token = await getActiveM365AccessToken();
+  const token = options?.userId?.trim()
+    ? await getActiveM365AccessToken(options.userId.trim())
+    : null;
   if (token) {
     for (const message of graphMessages) {
       try {
@@ -1889,6 +1899,7 @@ export async function captureOutlookMessageForContact(
   contactKey: string,
   conversationId: string,
   seed: OutlookMessageSeedInput,
+  options?: { userId?: string },
 ): Promise<{ captured: boolean; seeded: boolean }> {
   const prisma = getPrisma();
   const contact = await findPrismaContactByIdOrEmail(contactKey);
@@ -1919,12 +1930,15 @@ export async function captureOutlookMessageForContact(
   }
 
   try {
-    const { applySmartCrmCategories, getActiveM365AccessToken } = await import(
-      "@/lib/m365-client"
-    );
-    const token = await getActiveM365AccessToken();
-    if (token) {
-      await applySmartCrmCategories(token.accessToken, stored.externalMessageId);
+    const scopedUserId = options?.userId?.trim();
+    if (scopedUserId) {
+      const { applySmartCrmCategories, getActiveM365AccessToken } = await import(
+        "@/lib/m365-client"
+      );
+      const token = await getActiveM365AccessToken(scopedUserId);
+      if (token) {
+        await applySmartCrmCategories(token.accessToken, stored.externalMessageId);
+      }
     }
   } catch (error) {
     console.warn(

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@/generated/prisma";
 import { getPrisma } from "@/lib/prisma";
 import {
   isMarketPlaceId,
@@ -163,8 +164,10 @@ export async function createMarketFactRecord(
   const originRefId = input.originRefId?.trim() || null;
 
   if (originRefId) {
-    const existing = await prisma.marketFactRecord.findFirst({
-      where: { originKind, originRefId },
+    const existing = await prisma.marketFactRecord.findUnique({
+      where: {
+        originKind_originRefId: { originKind, originRefId },
+      },
       select: { id: true },
     });
     if (existing) {
@@ -182,38 +185,61 @@ export async function createMarketFactRecord(
       ? input.asOf.trim()
       : new Date().toISOString().slice(0, 10);
 
-  await prisma.marketFactRecord.create({
-    data: {
-      id,
-      title: input.title.trim().slice(0, 180),
-      placeId: input.placeId,
-      placeLabel: placeLabelForId(input.placeId),
-      subjects: (input.subjects ?? [])
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean)
-        .slice(0, 8),
-      dealTerms: (input.dealTerms ?? [])
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean)
-        .slice(0, 12),
-      statement: input.statement.trim().slice(0, 1400),
-      offerLine: input.offerLine.trim().slice(0, 500),
-      qualificationQuestion: input.qualificationQuestion?.trim().slice(0, 400) || null,
-      offerImplication: input.offerImplication ?? null,
-      deadlineDate:
-        input.deadlineDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deadlineDate.trim())
-          ? input.deadlineDate.trim()
-          : null,
-      windowLabel: input.windowLabel?.trim().slice(0, 120) || null,
-      asOf,
-      source: input.source.trim().slice(0, 300),
-      sourceUrl: input.sourceUrl?.trim().slice(0, 600) || null,
-      originKind,
-      originRefId,
-      decision: null,
-      createdBy: input.createdBy?.trim() || null,
-    },
-  });
+  const data = {
+    id,
+    title: input.title.trim().slice(0, 180),
+    placeId: input.placeId,
+    placeLabel: placeLabelForId(input.placeId),
+    subjects: (input.subjects ?? [])
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 8),
+    dealTerms: (input.dealTerms ?? [])
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 12),
+    statement: input.statement.trim().slice(0, 1400),
+    offerLine: input.offerLine.trim().slice(0, 500),
+    qualificationQuestion: input.qualificationQuestion?.trim().slice(0, 400) || null,
+    offerImplication: input.offerImplication ?? null,
+    deadlineDate:
+      input.deadlineDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deadlineDate.trim())
+        ? input.deadlineDate.trim()
+        : null,
+    windowLabel: input.windowLabel?.trim().slice(0, 120) || null,
+    asOf,
+    source: input.source.trim().slice(0, 300),
+    sourceUrl: input.sourceUrl?.trim().slice(0, 600) || null,
+    originKind,
+    originRefId,
+    decision: null,
+    createdBy: input.createdBy?.trim() || null,
+  };
+
+  try {
+    await prisma.marketFactRecord.create({ data });
+  } catch (error) {
+    if (
+      originRefId &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      const raced = await prisma.marketFactRecord.findUnique({
+        where: {
+          originKind_originRefId: { originKind, originRefId },
+        },
+        select: { id: true },
+      });
+      if (raced) {
+        return {
+          facts: await readMarketFacts(),
+          createdId: raced.id,
+          deduplicated: true,
+        };
+      }
+    }
+    throw error;
+  }
 
   return {
     facts: await readMarketFacts(),

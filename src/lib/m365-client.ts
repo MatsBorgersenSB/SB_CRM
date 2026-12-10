@@ -6,6 +6,10 @@ import {
   getAzureAdClientSecret,
   getAzureAdTenantId,
 } from "@/lib/auth-env";
+import {
+  assertTrustedGraphBearerUrl as assertTrustedGraphBearerUrlBase,
+  isTrustedGraphBearerUrl as isTrustedGraphBearerUrlBase,
+} from "@/lib/m365/graph-url-safety";
 import { toGraphRestMessageId } from "@/lib/m365/outlook-selection";
 import { Buffer } from "buffer";
 
@@ -13,8 +17,19 @@ const GRAPH_BASE =
   process.env.MICROSOFT_GRAPH_BASE_URL?.replace(/\/$/, "") ||
   "https://graph.microsoft.com/v1.0";
 
+const TOKEN_REQUEST_TIMEOUT_MS = 15_000;
+const GRAPH_BINARY_TIMEOUT_MS = 30_000;
+
 /** Microsoft Graph mail/calendar subscription max lifetime ≈ 4230 minutes (≈ 3 days). */
 export const M365_SUBSCRIPTION_RENEWAL_MINUTES = 4230;
+
+export function isTrustedGraphBearerUrl(url: string): boolean {
+  return isTrustedGraphBearerUrlBase(url, GRAPH_BASE);
+}
+
+export function assertTrustedGraphBearerUrl(url: string): void {
+  assertTrustedGraphBearerUrlBase(url, GRAPH_BASE);
+}
 
 /**
  * Delegated Graph scopes for Outlook + SharePoint document backend.
@@ -161,6 +176,7 @@ async function tokenRequest(body: URLSearchParams): Promise<M365TokenSet> {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
+      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
     },
   );
   const payload = (await response.json().catch(() => ({}))) as {
@@ -335,6 +351,7 @@ export async function graphRequestWithMeta<T>(
   const url = path.startsWith("http")
     ? path
     : `${GRAPH_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
+  assertTrustedGraphBearerUrl(url);
   const method = (options?.method ?? "GET").toUpperCase();
   const clientRequestId = options?.clientRequestId ?? crypto.randomUUID();
   const timeoutMs = options?.timeoutMs ?? (method === "GET" ? 10_000 : 15_000);
@@ -673,20 +690,34 @@ export async function renewGraphSubscription(
 
 /**
  * Persist or refresh the active M365 ExternalIntegration row after OAuth.
- * Access / refresh tokens are encrypted at rest (AES-256-GCM).
+ * Scoped explicitly to `input.userId`; access / refresh tokens are encrypted at rest (AES-256-GCM).
  */
 export async function upsertM365ExternalIntegration(input: {
   tokens: M365TokenSet;
+  userId: string;
   tenantId?: string | null;
   userObjectId: string;
 }): Promise<{ id: string; status: string }> {
+  const scopedUserId = input.userId?.trim();
+  if (!scopedUserId) {
+    throw new Error("upsertM365ExternalIntegration requires an explicit userId");
+  }
+
   const prisma = getPrisma();
-  const existing = await prisma.externalIntegration.findFirst({
-    where: {
-      provider: "m365_graph",
-      userObjectId: input.userObjectId,
-    },
-  });
+  const existing =
+    (await prisma.externalIntegration.findFirst({
+      where: {
+        provider: "m365_graph",
+        userId: scopedUserId,
+      },
+    })) ??
+    (await prisma.externalIntegration.findFirst({
+      where: {
+        provider: "m365_graph",
+        userId: null,
+        userObjectId: input.userObjectId,
+      },
+    }));
 
   if (existing?.accessToken && usesDevEncryptionFallback()) {
     try {
@@ -705,6 +736,7 @@ export async function upsertM365ExternalIntegration(input: {
 
   const data = {
     provider: "m365_graph" as const,
+    userId: scopedUserId,
     tenantId: input.tenantId ?? tenantId(),
     userObjectId: input.userObjectId,
     accessToken: encryptedAccess,
@@ -961,22 +993,28 @@ export function verifyStoredM365TokenReadable(integration: {
 }
 
 /**
- * Resolve a usable access token for an active M365 integration (refresh if expired).
+ * Resolve a usable access token for an active M365 integration owned by `userId` (refresh if expired).
+ * Strictly scoped to `where: { userId }` — never falls back to another user's integration.
  * Decrypts tokens from Prisma before Graph / token endpoint use.
  */
 export async function getActiveM365AccessToken(
-  userObjectId?: string,
+  userId: string,
   options?: { requiredAnyScopes?: string[] },
 ): Promise<{ accessToken: string; integrationId: string; grantedScopes?: string | null } | null> {
+  const scopedUserId = userId?.trim();
+  if (!scopedUserId) {
+    return null;
+  }
+
   const prisma = getPrisma();
   const integrations = await prisma.externalIntegration.findMany({
     where: {
       provider: "m365_graph",
       status: "active",
-      ...(userObjectId ? { userObjectId } : {}),
+      userId: scopedUserId,
     },
     orderBy: { updatedAt: "desc" },
-    take: 20,
+    take: 10,
   });
 
   const requiredAny = options?.requiredAnyScopes?.filter((s) => s.trim().length > 0) ?? [];
@@ -1098,32 +1136,31 @@ export type ActiveM365AccessTokenCandidate = {
 };
 
 /**
- * Resolve ALL usable active M365 access tokens, ordered so `preferredUserObjectId`
- * comes first and scope-matched integrations precede unknown-scope fallbacks.
- * Used by shared SharePoint operations so a 403 on one user's token (e.g. a
- * non-member/test account) can transparently fall through to an authorized colleague's token.
+ * Resolve all usable active M365 access tokens owned by `options.userId`,
+ * ordered with scope-matched integrations before unknown-scope entries.
+ * Strictly scoped to `where: { userId }` — never borrows another colleague's delegated token.
  */
-export async function getAllActiveM365AccessTokens(options?: {
-  preferredUserObjectId?: string;
+export async function getAllActiveM365AccessTokens(options: {
+  userId: string;
   requiredAnyScopes?: string[];
 }): Promise<ActiveM365AccessTokenCandidate[]> {
+  const scopedUserId = options?.userId?.trim();
+  if (!scopedUserId) {
+    return [];
+  }
+
   const prisma = getPrisma();
   const integrations = await prisma.externalIntegration.findMany({
     where: {
       provider: "m365_graph",
       status: "active",
+      userId: scopedUserId,
     },
     orderBy: { updatedAt: "desc" },
-    take: 20,
+    take: 10,
   });
 
-  const preferredOid = options?.preferredUserObjectId?.trim() || null;
-  const ordered = preferredOid
-    ? [
-        ...integrations.filter((i) => i.userObjectId === preferredOid),
-        ...integrations.filter((i) => i.userObjectId !== preferredOid),
-      ]
-    : integrations;
+  const ordered = integrations;
 
   const requiredAny = options?.requiredAnyScopes?.filter((s) => s.trim().length > 0) ?? [];
   const matchesRequiredScope = (scopes: string | null): "yes" | "no" | "unknown" => {
@@ -1206,7 +1243,7 @@ export async function getAllActiveM365AccessTokens(options?: {
       integrationId: integration.id,
       userObjectId: integration.userObjectId ?? null,
       grantedScopes: resolvedScopes,
-      isPreferredUser: Boolean(preferredOid && integration.userObjectId === preferredOid),
+      isPreferredUser: true,
     };
 
     const scopeMatch = matchesRequiredScope(resolvedScopes);
@@ -1220,16 +1257,77 @@ export async function getAllActiveM365AccessTokens(options?: {
   return [...matched, ...unknown];
 }
 
-/** Load a decrypted access token for a specific ExternalIntegration id. */
+export type IntegrationOwnershipCheck =
+  | { ok: true; integrationId: string; userId: string; status: string }
+  | { ok: false; status: 403 | 404; error: string };
+
+/**
+ * Verify that an `ExternalIntegration` exists and is explicitly owned by `userId`.
+ * Must be called before decrypting or using any token referenced by client-supplied `integrationId`.
+ */
+export async function assertM365IntegrationOwnership(
+  integrationId: string,
+  userId: string,
+): Promise<IntegrationOwnershipCheck> {
+  const id = integrationId.trim();
+  const scopedUserId = userId.trim();
+  if (!id || !scopedUserId) {
+    return { ok: false, status: 404, error: "M365 integration not found" };
+  }
+
+  const prisma = getPrisma();
+  const integration = await prisma.externalIntegration.findUnique({
+    where: { id },
+    select: { id: true, provider: true, userId: true, status: true },
+  });
+
+  if (!integration || integration.provider !== "m365_graph") {
+    return { ok: false, status: 404, error: "M365 integration not found" };
+  }
+
+  if (!integration.userId || integration.userId !== scopedUserId) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Forbidden: M365 integration does not belong to the signed-in user",
+    };
+  }
+
+  return {
+    ok: true,
+    integrationId: integration.id,
+    userId: integration.userId,
+    status: integration.status,
+  };
+}
+
+/**
+ * Load a decrypted access token for a specific ExternalIntegration id.
+ * When `options.expectedUserId` is provided (mandatory for all user-triggered callers),
+ * ownership is verified BEFORE any token decryption or refresh occurs.
+ */
 export async function getAccessTokenForIntegration(
   integrationId: string,
+  options?: { expectedUserId?: string },
 ): Promise<string | null> {
   const prisma = getPrisma();
   const integration = await prisma.externalIntegration.findUnique({
     where: { id: integrationId },
   });
-  if (!integration || integration.status !== "active" || !integration.accessToken) {
+  if (
+    !integration ||
+    integration.provider !== "m365_graph" ||
+    integration.status !== "active" ||
+    !integration.accessToken
+  ) {
     return null;
+  }
+
+  if (options?.expectedUserId !== undefined) {
+    const expected = options.expectedUserId.trim();
+    if (!expected || !integration.userId || integration.userId !== expected) {
+      return null;
+    }
   }
 
   const expiresSoon =
@@ -1244,8 +1342,44 @@ export async function getAccessTokenForIntegration(
     }
   }
 
-  const resolved = await getActiveM365AccessToken(integration.userObjectId ?? undefined);
-  return resolved?.integrationId === integrationId ? resolved.accessToken : null;
+  if (!integration.refreshToken) {
+    await prisma.externalIntegration.update({
+      where: { id: integration.id },
+      data: { status: "error" },
+    });
+    return null;
+  }
+
+  try {
+    const refreshToken = decryptToken(integration.refreshToken);
+    const refreshed = await refreshM365AccessToken(refreshToken, integration.grantedScopes);
+    const resolvedScopes =
+      refreshed.scope ?? extractScopesFromJwt(refreshed.accessToken) ?? integration.grantedScopes;
+    await prisma.externalIntegration.update({
+      where: { id: integration.id },
+      data: {
+        accessToken: encryptToken(refreshed.accessToken),
+        refreshToken: refreshed.refreshToken
+          ? encryptToken(refreshed.refreshToken)
+          : integration.refreshToken,
+        tokenExpiresAt: refreshed.expiresAt,
+        grantedScopes: resolvedScopes,
+        status: "active",
+      },
+    });
+    return refreshed.accessToken;
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "m365_token_outcome",
+        outcome: "refresh_failed",
+        integrationId: integration.id,
+        userId: integration.userId ?? null,
+        reason: error instanceof Error ? error.message.slice(0, 160) : "unknown",
+      }),
+    );
+    return null;
+  }
 }
 
 /**
@@ -1291,9 +1425,12 @@ function fileExtension(name: string): string {
  */
 export async function fetchM365MessageAttachmentsDetailed(input: {
   integrationId: string;
+  userId: string;
   messageId: string;
 }): Promise<{ files: M365AttachmentMeta[]; skipped: M365SkippedAttachment[] }> {
-  const accessToken = await getAccessTokenForIntegration(input.integrationId);
+  const accessToken = await getAccessTokenForIntegration(input.integrationId, {
+    expectedUserId: input.userId,
+  });
   if (!accessToken) {
     throw new Error("No active M365 access token for integration");
   }
@@ -1359,8 +1496,10 @@ export async function fetchM365MessageAttachmentsDetailed(input: {
     const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(
       messageId,
     )}/attachments/${encodeURIComponent(row.id)}/$value`;
+    assertTrustedGraphBearerUrl(url);
     const response = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(GRAPH_BINARY_TIMEOUT_MS),
     });
     if (!response.ok) return row;
     const bytes = await response.arrayBuffer();
@@ -1391,15 +1530,20 @@ export function safeFileStem(subject: string | null | undefined): string {
  */
 export async function fetchM365MessageMimeSource(input: {
   integrationId: string;
+  userId: string;
   messageId: string;
 }): Promise<Buffer | null> {
-  const accessToken = await getAccessTokenForIntegration(input.integrationId);
+  const accessToken = await getAccessTokenForIntegration(input.integrationId, {
+    expectedUserId: input.userId,
+  });
   if (!accessToken) return null;
   const messageId = toGraphRestMessageId(input.messageId);
-  const response = await fetch(
-    `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}/$value`,
-    { headers: { Authorization: `Bearer ${accessToken}` } },
-  );
+  const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}/$value`;
+  assertTrustedGraphBearerUrl(url);
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(GRAPH_BINARY_TIMEOUT_MS),
+  });
   if (!response.ok) return null;
   return Buffer.from(await response.arrayBuffer());
 }
@@ -1407,6 +1551,7 @@ export async function fetchM365MessageMimeSource(input: {
 /** Back-compat wrapper: files only. */
 export async function fetchM365MessageAttachments(input: {
   integrationId: string;
+  userId: string;
   messageId: string;
 }): Promise<M365AttachmentMeta[]> {
   return (await fetchM365MessageAttachmentsDetailed(input)).files;
@@ -1414,6 +1559,7 @@ export async function fetchM365MessageAttachments(input: {
 
 export type CreateM365DraftInput = {
   integrationId: string;
+  userId: string;
   toEmail: string;
   toEmails?: string[];
   ccEmails?: string[];
@@ -1442,7 +1588,9 @@ export type CreateM365DraftResult = {
 export async function createM365DraftEmail(
   input: CreateM365DraftInput,
 ): Promise<CreateM365DraftResult> {
-  const accessToken = await getAccessTokenForIntegration(input.integrationId);
+  const accessToken = await getAccessTokenForIntegration(input.integrationId, {
+    expectedUserId: input.userId,
+  });
   if (!accessToken) {
     throw new Error("No active M365 access token for integration");
   }

@@ -195,11 +195,63 @@ function dedupeResults(rows: UnifiedEuropeanCompany[]): UnifiedEuropeanCompany[]
   return out;
 }
 
+const DEFAULT_ADAPTER_CONCURRENCY = 4;
+const DEFAULT_ADAPTER_TIMEOUT_MS = 8_000;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Registry adapter timed out: ${label}`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function mapSettledWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        const value = await worker(items[index]!);
+        results[index] = { status: "fulfilled", value };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+  return results;
+}
+
 async function runAdapters(
   adapters: RegistryAdapter[],
   query: string,
+  options?: { concurrency?: number; adapterTimeoutMs?: number },
 ): Promise<UnifiedEuropeanCompany[]> {
-  const settled = await Promise.allSettled(adapters.map((adapter) => adapter.search(query)));
+  const concurrency = options?.concurrency ?? DEFAULT_ADAPTER_CONCURRENCY;
+  const adapterTimeoutMs = options?.adapterTimeoutMs ?? DEFAULT_ADAPTER_TIMEOUT_MS;
+  const settled = await mapSettledWithConcurrency(adapters, concurrency, (adapter) =>
+    withTimeout(adapter.search(query), adapterTimeoutMs, adapter.id),
+  );
   const rows: UnifiedEuropeanCompany[] = [];
   for (const result of settled) {
     if (result.status === "fulfilled") rows.push(...result.value);

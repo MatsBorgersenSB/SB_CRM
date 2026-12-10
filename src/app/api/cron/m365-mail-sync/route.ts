@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { assertCronAuthorized } from "@/lib/cron-auth";
 import { syncAllConnectedMailboxes } from "@/lib/m365/mail-delta-ingest";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 /**
  * Poll Microsoft Graph inbox delta for all connected M365 integrations.
  * Protected by CRON_SECRET (Bearer or x-cron-secret).

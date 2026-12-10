@@ -1,3 +1,4 @@
+import { SafeFetchError, assertSafeUrlSync, safeFetch, sanitizeHttpUrl } from "@/lib/security/safe-fetch";
 import { POSITIVE_KEYWORDS, type TenderSource, type ThermalNoticeInput } from "@/lib/tenders/thermalFilter";
 
 const LANGUAGE_PREFERENCE = [
@@ -179,28 +180,49 @@ export function authorityFromTitle(title: string): string | null {
   return null;
 }
 
+export function assertPublicHttpsBaseUrl(raw: string, label: string): string {
+  try {
+    const url = assertSafeUrlSync(raw, { requireHttps: true });
+    return url.toString().replace(/\/$/, "");
+  } catch (cause) {
+    throw new SafeFetchError(
+      "SSRF_BLOCKED",
+      `${label} must be a public https:// URL`,
+      { cause },
+    );
+  }
+}
+
+/** Persist only http(s) notice links; drop javascript:/file:/etc. */
+export function sanitizeTenderRawUrl(raw: string | null | undefined): string | null {
+  return sanitizeHttpUrl(raw);
+}
+
 export async function fetchJson(
   url: string,
   init: RequestInit,
   timeoutMs = 20_000,
 ): Promise<{ ok: boolean; status: number; body: unknown }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
-    const text = await response.text();
-    let body: unknown = null;
-    if (text) {
-      try {
-        body = JSON.parse(text) as unknown;
-      } catch {
-        body = { raw: text.slice(0, 400) };
-      }
+  const result = await safeFetch(url, {
+    method: typeof init.method === "string" ? init.method : "GET",
+    headers: init.headers,
+    body: init.body ?? null,
+    timeoutMs,
+    maxBytes: 2_000_000,
+    overflow: "reject",
+    maxRedirects: 3,
+    requireHttps: true,
+  });
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(result.body);
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text) as unknown;
+    } catch {
+      body = { raw: text.slice(0, 400) };
     }
-    return { ok: response.ok, status: response.status, body };
-  } finally {
-    clearTimeout(timer);
   }
+  return { ok: result.response.ok, status: result.response.status, body };
 }
 
 export function noticeDedupeKey(notice: ThermalNoticeInput): string {

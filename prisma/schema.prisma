@@ -675,6 +675,12 @@ model EmailMessageRecord {
   id                String         @id @default(uuid())
   externalMessageId String         @unique
   conversationId    String
+  /// Owning M365 ExternalIntegration — scopes cron scrub/upsert to one mailbox (HIGH-10).
+  integrationId     String?
+  integration       ExternalIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  /// Owning SmartCRM User.id mirrored from the integration at ingest time.
+  userId            String?
+  user              User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
   opportunityId     String?
   opportunity       Opportunity?   @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
   /**
@@ -721,6 +727,8 @@ model EmailMessageRecord {
   @@index([sentAt])
   @@index([senderEmail])
   @@index([isDeletedInSource])
+  @@index([integrationId])
+  @@index([userId])
   @@map("email_message_records")
 }
 
@@ -800,6 +808,9 @@ enum IntegrationProvider {
 model ExternalIntegration {
   id             String              @id @default(uuid())
   provider       IntegrationProvider @default(m365_graph)
+  /// Owning SmartCRM User.id — mandatory scope for interactive token lookups (CRIT-04 / MED-06).
+  userId         String?
+  user           User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
   tenantId       String? // Microsoft Entra ID (Azure AD) Tenant ID
   userObjectId   String? // M365 User Object ID
   accessToken    String? // Encrypted OAuth Access Token (AES-256-GCM)
@@ -813,10 +824,14 @@ model ExternalIntegration {
   lastSyncedAt DateTime?
 
   webhookSubscriptions WebhookSubscription[]
+  emailMessages        EmailMessageRecord[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([userId])
+  @@index([userObjectId])
+  @@index([tenantId])
   @@map("external_integrations")
 }
 
@@ -980,9 +995,11 @@ model User {
   ownershipScope  String?   @default("none")
   ownedCompanyIds Json?
   lastActiveAt    DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  auditLogs       AuditLog[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  auditLogs            AuditLog[]
+  externalIntegrations ExternalIntegration[]
+  emailMessages        EmailMessageRecord[]
 
   @@index([role])
   @@index([isActive])
@@ -1215,8 +1232,8 @@ model MarketFactRecord {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
+  @@unique([originKind, originRefId])
   @@index([placeId, decision])
-  @@index([originKind, originRefId])
   @@map("market_fact_records")
 }
 
@@ -1228,4 +1245,19 @@ model OutlookBridgeJti {
 
   @@index([expiresAt])
   @@map("outlook_bridge_jtis")
+}
+
+/// Single-use M365 Graph OAuth state nonces bound to the initiating SmartCRM user (MED-06).
+model M365OAuthState {
+  /// SHA-256 hex digest of the OAuth state token.
+  stateHash  String    @id
+  userId     String
+  azureOid   String?
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("m365_oauth_states")
 }

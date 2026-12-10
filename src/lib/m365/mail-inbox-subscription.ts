@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@/generated/prisma";
 import { getPrisma } from "@/lib/prisma";
 import {
   graphRequest,
@@ -23,6 +24,8 @@ function publicAppUrl(): string | null {
 
 /**
  * Keep a Graph inbox change-notification so new mail syncs without waiting on cron.
+ * Uses unique externalSubscriptionId + P2002 handling to avoid orphaned Graph
+ * subscriptions under concurrent cron/webhook ticks.
  */
 export async function ensureMailInboxSubscription(
   integrationId: string,
@@ -63,15 +66,26 @@ export async function ensureMailInboxSubscription(
 
   if (!created.id) return;
 
-  await prisma.webhookSubscription.create({
-    data: {
-      integrationId,
-      externalSubscriptionId: created.id,
-      resource: INBOX_RESOURCE,
-      clientState,
-      expiresAt: created.expirationDateTime
-        ? new Date(created.expirationDateTime)
-        : expiresAt,
-    },
-  });
+  try {
+    await prisma.webhookSubscription.create({
+      data: {
+        integrationId,
+        externalSubscriptionId: created.id,
+        resource: INBOX_RESOURCE,
+        clientState,
+        expiresAt: created.expirationDateTime
+          ? new Date(created.expirationDateTime)
+          : expiresAt,
+      },
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      // Concurrent ensure already persisted this Graph subscription id.
+      return;
+    }
+    throw error;
+  }
 }

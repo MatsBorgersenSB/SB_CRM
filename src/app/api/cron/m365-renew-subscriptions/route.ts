@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { assertCronAuthorized } from "@/lib/cron-auth";
+import { getPinnedAzureAdTenantId } from "@/lib/auth-env";
 import { getPrisma } from "@/lib/prisma";
 import {
   getAccessTokenForIntegration,
   M365_SUBSCRIPTION_RENEWAL_MINUTES,
   renewGraphSubscription,
 } from "@/lib/m365-client";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /**
  * Renew Graph webhook subscriptions expiring within 24 hours.
@@ -14,11 +18,16 @@ import {
 async function renewExpiringSubscriptions() {
   const prisma = getPrisma();
   const horizon = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const pinnedTenantId = getPinnedAzureAdTenantId();
 
   const due = await prisma.webhookSubscription.findMany({
     where: {
       expiresAt: { lte: horizon },
-      integration: { status: "active", provider: "m365_graph" },
+      integration: {
+        status: "active",
+        provider: "m365_graph",
+        ...(pinnedTenantId ? { tenantId: pinnedTenantId } : {}),
+      },
     },
     include: {
       integration: { select: { id: true, status: true } },
