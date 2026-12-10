@@ -1,0 +1,53 @@
+---
+description: SmartCRM architecture hard rules — Opportunity canonical entity, human-in-the-loop AI writes, Zod validation for LLM outputs
+alwaysApply: true
+---
+
+# SmartCRM Architecture (non-negotiable)
+
+## Canonical deal entity
+
+- **Opportunity** is the only canonical deal / pipeline entity.
+- Do not introduce parallel “Deal”, “Lead”, or “PipelineItem” persistence models.
+- Existing `/api/deals` and SharePoint pipeline adapters are compatibility surfaces over Opportunity — never a second source of truth.
+- Opportunity people live on the opportunity roster and reference Contact Registry IDs.
+
+## AI workers write proposals, not registries
+
+AI workers, agents, scrapers, and enrichment jobs **must not** create or mutate:
+
+- Contact
+- Company
+- Opportunity
+- Relationship / Stakeholder
+
+without an explicit human approval path.
+
+Allowed AI write targets:
+
+| Target | Purpose |
+|--------|---------|
+| `KnowledgeProposalRecord` | Sourced knowledge awaiting review (fact, decision, risk, relationship, unknown) |
+| `MarketFactRecord` | Market / company intelligence inbox (`decision` null until confirmed/dismissed) |
+
+Commitments follow FS-014 (`MeetingCommitmentRecord`), not `KnowledgeProposalRecord`.
+
+## Human-in-the-loop gate
+
+1. Observe / scrape / extract → proposal or market-fact inbox row
+2. User reviews (accept / edit / dismiss / confirm)
+3. Only then may downstream code update registries
+
+Never auto-confirm Market Facts. Never auto-accept Knowledge Proposals into Contact/Company/Opportunity fields.
+
+## Zod for every LLM output
+
+- All structured LLM outputs MUST be defined with Zod schemas under `src/lib/ai/schemas.ts` (or feature-local schemas that compose those).
+- Call sites go through `src/lib/ai/llm-client.ts` (`runStructuredTask` / shared transport) — no ad-hoc `JSON.parse` of model text.
+- Invalid or unparsable model output is discarded (unknown over fiction). Do not coerce inventively.
+
+## Reality First reminders
+
+- Company ≠ client. Classify relationship posture before inventing opportunities.
+- Prefer “unknown” / empty proposals over fabricated people, companies, or facts.
+- Every risk and recommendation includes impact (why it matters).

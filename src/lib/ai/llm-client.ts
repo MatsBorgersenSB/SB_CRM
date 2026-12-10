@@ -12,7 +12,11 @@
 import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
+import { generateObject } from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import type { z } from "zod";
 
+import { zodToToolSchema } from "./schemas";
 import { prismaLlmSpendStore } from "./llm-budget-store";
 import {
   ResultCache,
@@ -203,4 +207,140 @@ export function getDefaultTransport(): LlmTransport | null {
       return null;
     }
   };
+}
+
+export type StructuredZodTaskInput<TSchema extends z.ZodType> = {
+  task: string;
+  system: string;
+  user: string;
+  toolName: string;
+  toolDescription: string;
+  schema: TSchema;
+  maxTokens?: number;
+  model?: string;
+  /**
+   * Prefer Vercel AI SDK `generateObject` (Zod-native). Falls back to the
+   * Anthropic forced-tool transport + `schema.safeParse` when unset/false,
+   * or when the AI SDK path fails.
+   */
+  preferAiSdk?: boolean;
+};
+
+/**
+ * Type-safe structured extraction: Zod schema → validated object, or null.
+ * Never returns inventively coerced data past a failed parse.
+ */
+export async function runStructuredTask<TSchema extends z.ZodType>(
+  input: StructuredZodTaskInput<TSchema>,
+): Promise<z.infer<TSchema> | null> {
+  const model = modelForTask(input.task, input.model);
+
+  if (input.preferAiSdk !== false) {
+    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+    if (apiKey) {
+      try {
+        const anthropic = createAnthropic({ apiKey });
+        const price = priceFor(model);
+        const started = Date.now();
+        const blank = {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+        };
+        const estimated =
+          estimateTokens(input.system) + estimateTokens(input.user);
+        const gate = await usageLedger.gate(model, estimated);
+        if (!gate.ok) {
+          usageLedger.record({
+            task: input.task,
+            model,
+            ...blank,
+            costUsd: null,
+            kind: "blocked",
+          });
+          console.warn("[ai] blocked", {
+            task: input.task,
+            model,
+            reason: gate.reason,
+          });
+          return null;
+        }
+
+        const result = await generateObject({
+          model: anthropic(model),
+          schema: input.schema,
+          system: input.system,
+          prompt: input.user,
+          maxOutputTokens: input.maxTokens ?? 2048,
+          ...(price?.rejectsSampling ? {} : { temperature: 0 }),
+        });
+
+        const usage = {
+          inputTokens: result.usage?.inputTokens ?? 0,
+          outputTokens: result.usage?.outputTokens ?? 0,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+        };
+        const costUsd = computeCost(model, usage);
+        usageLedger.record({
+          task: input.task,
+          model,
+          ...usage,
+          costUsd,
+          kind: "call",
+        });
+        console.info("[ai]", {
+          task: input.task,
+          model,
+          ms: Date.now() - started,
+          via: "ai-sdk",
+          ...usage,
+          costUsd,
+        });
+
+        // Re-validate through Zod so the return type is exactly z.infer<TSchema>.
+        const checked = input.schema.safeParse(result.object);
+        if (!checked.success) {
+          console.warn("[ai] ai-sdk object failed zod re-check", {
+            task: input.task,
+            issues: checked.error.issues.slice(0, 5).map((issue) => issue.message),
+          });
+          return null;
+        }
+        return checked.data;
+      } catch (error) {
+        console.warn("[ai] ai-sdk structured task failed; falling back", {
+          task: input.task,
+          model,
+          error: error instanceof Error ? error.message : "unknown",
+        });
+      }
+    }
+  }
+
+  const transport = getDefaultTransport();
+  if (!transport) return null;
+
+  const raw = await transport({
+    task: input.task,
+    system: input.system,
+    user: input.user,
+    toolName: input.toolName,
+    toolDescription: input.toolDescription,
+    inputSchema: zodToToolSchema(input.schema),
+    maxTokens: input.maxTokens,
+    model: input.model,
+  });
+
+  if (raw == null) return null;
+  const parsed = input.schema.safeParse(raw);
+  if (!parsed.success) {
+    console.warn("[ai] zod validation failed", {
+      task: input.task,
+      issues: parsed.error.issues.slice(0, 5).map((issue) => issue.message),
+    });
+    return null;
+  }
+  return parsed.data;
 }
