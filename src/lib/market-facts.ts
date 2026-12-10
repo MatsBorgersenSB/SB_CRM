@@ -23,7 +23,8 @@ export type MarketFactOriginKind =
   | "manual"
   | "finding"
   | "research_report"
-  | "watcher";
+  | "watcher"
+  | "discovery";
 
 export type MarketBudgetYear = {
   year: string;

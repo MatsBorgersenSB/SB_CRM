@@ -18,6 +18,7 @@ const VALID_ORIGINS = new Set<MarketFactOriginKind>([
   "finding",
   "research_report",
   "watcher",
+  "discovery",
 ]);
 
 const VALID_OFFERS = new Set<MarketFactOfferImplication>([
