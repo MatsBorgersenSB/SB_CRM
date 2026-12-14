@@ -313,14 +313,6 @@ export async function importOpportunitySmartDoc(input: {
   const libraryRecord = await createSmartDocLibraryRecord(pipeline.id, metadata);
   const filed = input.sharePoint;
 
-  if (!filed && !input.file?.bytes?.length) {
-    return {
-      libraryRecord,
-      documentRecordId: null,
-      sharepointWebUrl: null,
-    };
-  }
-
   const fileName =
     libraryRecord.FileLeafRef?.trim() ||
     filed?.originalFileName ||
@@ -516,13 +508,6 @@ export async function importCompanySmartDoc(input: {
   );
 
   const filed = input.sharePoint;
-  if (!filed && !input.file?.bytes?.length) {
-    return {
-      libraryRecord,
-      documentRecordId: null,
-      sharepointWebUrl: null,
-    };
-  }
 
   const fileName =
     libraryRecord.FileLeafRef?.trim() ||
@@ -658,13 +643,6 @@ export async function importProjectSmartDoc(input: {
   );
 
   const filed = input.sharePoint;
-  if (!filed && !input.file?.bytes?.length) {
-    return {
-      libraryRecord,
-      documentRecordId: null,
-      sharepointWebUrl: null,
-    };
-  }
 
   const fileName =
     libraryRecord.FileLeafRef?.trim() ||
