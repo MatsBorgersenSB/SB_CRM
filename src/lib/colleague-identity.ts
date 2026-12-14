@@ -11,6 +11,10 @@ const CANONICAL_EMAILS: Record<number, string> = {
   103: "bjorn.molskred@standard.bio",
 };
 
+const CANONICAL_IDS_BY_EMAIL: Record<string, number> = Object.fromEntries(
+  Object.entries(CANONICAL_EMAILS).map(([id, email]) => [email, Number(id)]),
+);
+
 export type ColleagueIdentity = {
   id?: number | null;
   title?: string | null;
@@ -19,6 +23,20 @@ export type ColleagueIdentity = {
 
 function normalizeEmail(value: string | null | undefined): string {
   return value?.trim().toLowerCase() ?? "";
+}
+
+/**
+ * SharePoint-compatible numeric owner id for a known Standard Bio email.
+ * Used when User.legacyNumericId was never provisioned — without this, REP
+ * actors fail ownership checks against company/opportunity ownerId "1"/"100"/…
+ */
+export function legacyNumericIdForEmail(
+  email: string | null | undefined,
+): number | null {
+  const normalized = normalizeEmail(email);
+  if (!normalized || normalized.endsWith("@smartcrm.local")) return null;
+  const id = CANONICAL_IDS_BY_EMAIL[normalized];
+  return typeof id === "number" && Number.isFinite(id) && id > 0 ? id : null;
 }
 
 function normalizeTitle(value: string | null | undefined): string {

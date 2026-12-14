@@ -1,4 +1,5 @@
 import type { Role } from "@/generated/prisma";
+import { legacyNumericIdForEmail } from "@/lib/colleague-identity";
 import { getPrisma } from "@/lib/prisma";
 import { toEnterpriseRole } from "@/lib/security/rbac";
 import type { UserRole } from "@/types/auth";
@@ -120,11 +121,23 @@ export async function resolveOrProvisionAuthUser(input: {
   if (existing) {
     if (isRevoked(existing)) return null;
 
+    const inferredLegacyId =
+      existing.legacyNumericId == null ? legacyNumericIdForEmail(email) : null;
+    let legacyNumericIdPatch: { legacyNumericId: number } | undefined;
+    if (inferredLegacyId != null) {
+      const taken = await prisma.user.findFirst({
+        where: { legacyNumericId: inferredLegacyId, NOT: { id: existing.id } },
+        select: { id: true },
+      });
+      if (!taken) legacyNumericIdPatch = { legacyNumericId: inferredLegacyId };
+    }
+
     const updated = await prisma.user.update({
       where: { id: existing.id },
       data: {
         ...(azureOid && !existing.azureOid ? { azureOid } : {}),
         ...(input.name?.trim() && !existing.name ? { name: input.name.trim() } : {}),
+        ...legacyNumericIdPatch,
         lastActiveAt: new Date(),
         email,
       },
@@ -168,7 +181,7 @@ export async function resolveOrProvisionAuthUser(input: {
       accessRole,
       isActive: true,
       status: "active",
-      legacyNumericId: await nextLegacyNumericId(),
+      legacyNumericId: legacyNumericIdForEmail(email) ?? (await nextLegacyNumericId()),
       userCode: await nextUserCode(),
       team: "Commercial",
       license: "SmartCRM Standard",

@@ -1,5 +1,6 @@
 import type { Role } from "@/generated/prisma";
 import { auth } from "@/lib/auth";
+import { legacyNumericIdForEmail } from "@/lib/colleague-identity";
 import { getPrisma } from "@/lib/prisma";
 import {
   toEnterpriseRole,
@@ -83,7 +84,7 @@ export async function getOptionalSessionActor(): Promise<SessionActor | null> {
     if (!email) return null;
     return {
       userId: typeof session?.user?.id === "string" ? session.user.id : `email:${email}`,
-      numericId: null,
+      numericId: legacyNumericIdForEmail(email),
       email,
       name: session?.user?.name?.trim() || null,
       azureOid: azureOid || null,
@@ -98,7 +99,7 @@ export async function getOptionalSessionActor(): Promise<SessionActor | null> {
 
   return {
     userId: row.id,
-    numericId: row.legacyNumericId ?? null,
+    numericId: row.legacyNumericId ?? legacyNumericIdForEmail(row.email),
     email: row.email,
     name: row.name,
     azureOid: row.azureOid,

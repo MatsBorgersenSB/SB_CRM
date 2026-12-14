@@ -44,7 +44,15 @@ async function requireActorForCompany(companyId: string): Promise<
     return { error: NextResponse.json({ error: "Company not found" }, { status: 404 }) };
   }
   if (!actorCanAccessResource(actor, ownerIdFromPerson(company.AccountOwner))) {
-    return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
+    return {
+      error: NextResponse.json(
+        {
+          error:
+            "You do not have access to this company's SharePoint folder. You must own the company, or sign in with a manager/admin account.",
+        },
+        { status: 403 },
+      ),
+    };
   }
   return { actor, company };
 }

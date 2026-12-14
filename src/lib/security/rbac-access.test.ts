@@ -37,6 +37,18 @@ describe("actorCanAccessResource", () => {
     assert.equal(actorCanAccessResource(actor, "other"), false);
     assert.equal(actorCanAccessResource(actor, null), false);
   });
+
+  it("lets REP Mats reach companies owned as SharePoint id 1", () => {
+    const mats = {
+      userId: "mats.borgersen@standard.bio",
+      numericId: 1,
+      role: "engineer" as const,
+      enterpriseRole: "REP" as const,
+    };
+    assert.equal(actorCanAccessResource(mats, "1"), true);
+    assert.equal(actorCanAccessResource(mats, 1), true);
+    assert.equal(actorCanAccessResource({ ...mats, numericId: null }, "1"), false);
+  });
 });
 
 describe("resolvePinnedOwnerId", () => {

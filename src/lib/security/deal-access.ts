@@ -19,7 +19,15 @@ export async function requireDealAccess(
     return { error: NextResponse.json({ error: "Deal not found" }, { status: 404 }) };
   }
   if (!actorCanAccessResource(actor, ownerIdFromPerson(deal.opportunityOwner))) {
-    return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
+    return {
+      error: NextResponse.json(
+        {
+          error:
+            "You do not have access to this opportunity. You must own it, or sign in with a manager/admin account.",
+        },
+        { status: 403 },
+      ),
+    };
   }
   return { deal };
 }

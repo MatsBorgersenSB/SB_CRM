@@ -147,7 +147,13 @@ export async function GET(
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
     }
     if (!actorCanAccessResource(actor, ownerIdFromPerson(company.AccountOwner))) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return NextResponse.json(
+        {
+          error:
+            "You do not have access to this company's documents. You must own the company, or sign in with a manager/admin account.",
+        },
+        { status: 403 },
+      );
     }
 
     const context = buildCompanyDocumentContext(company);
@@ -208,7 +214,13 @@ export async function POST(
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
     }
     if (!actorCanAccessResource(actor, ownerIdFromPerson(accessCompany.AccountOwner))) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return NextResponse.json(
+        {
+          error:
+            "You do not have access to create documents for this company. You must own the company, or sign in with a manager/admin account.",
+        },
+        { status: 403 },
+      );
     }
 
     const { metadata, file, sharePoint } = await parseCreateSmartDocRequest(request);

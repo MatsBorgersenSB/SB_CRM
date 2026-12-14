@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  legacyNumericIdForEmail,
   personEmail,
   personMatchesColleague,
   withPersonEmail,
@@ -58,5 +59,19 @@ describe("withPersonEmail", () => {
       Title: "Hugo Jansson",
       Email: "hugo.jansson@standard.bio",
     });
+  });
+});
+
+describe("legacyNumericIdForEmail", () => {
+  it("maps known Standard Bio emails to SharePoint owner ids", () => {
+    assert.equal(legacyNumericIdForEmail("mats.borgersen@standard.bio"), 1);
+    assert.equal(legacyNumericIdForEmail("Walter.Aker@standard.bio"), 100);
+    assert.equal(legacyNumericIdForEmail("hugo.jansson@standard.bio"), 101);
+  });
+
+  it("ignores guest and unknown emails", () => {
+    assert.equal(legacyNumericIdForEmail("superuser@smartcrm.local"), null);
+    assert.equal(legacyNumericIdForEmail("someone@example.com"), null);
+    assert.equal(legacyNumericIdForEmail(null), null);
   });
 });
