@@ -1,3 +1,4 @@
+import { GraphAccessTokenError } from "@/lib/m365/get-graph-access-token";
 import type { PageRequest } from "@/services/sharepoint/client/pagination";
 import {
   SharePointServiceError,
@@ -21,6 +22,17 @@ export function parsePageRequest(request: Request): PageRequest {
 }
 
 export function sharePointErrorResponse(error: unknown) {
+  if (error instanceof GraphAccessTokenError) {
+    return NextResponse.json(
+      {
+        error: error.message,
+        code: error.code,
+        connectUrl: "/api/auth/m365/login",
+      },
+      { status: 401 },
+    );
+  }
+
   const normalized =
     error instanceof SharePointServiceError
       ? error

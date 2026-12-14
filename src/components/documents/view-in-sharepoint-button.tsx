@@ -9,18 +9,47 @@ type SharePointFolderPayload = {
   sharepointFolderUrl?: string | null;
   error?: string;
   detail?: string;
+  code?: string;
+  connectUrl?: string;
 };
+
+class SharePointOpenError extends Error {
+  readonly code?: string;
+  readonly connectUrl?: string;
+
+  constructor(message: string, options?: { code?: string; connectUrl?: string }) {
+    super(message);
+    this.name = "SharePointOpenError";
+    this.code = options?.code;
+    this.connectUrl = options?.connectUrl;
+  }
+}
 
 async function readFolderUrl(response: Response): Promise<string> {
   const body = (await response.json().catch(() => ({}))) as SharePointFolderPayload;
   if (!response.ok) {
-    throw new Error(body.detail || body.error || `SharePoint failed (${response.status})`);
+    throw new SharePointOpenError(
+      body.detail || body.error || `SharePoint failed (${response.status})`,
+      {
+        code: body.code,
+        connectUrl: body.connectUrl,
+      },
+    );
   }
   const url = body.sharepointFolderUrl?.trim() || "";
   if (!url) {
-    throw new Error("SharePoint folder was created but no URL was returned");
+    throw new SharePointOpenError("SharePoint folder was created but no URL was returned");
   }
   return url;
+}
+
+function m365ReconnectHref(connectUrl: string): string {
+  const returnTo =
+    typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+      : "/";
+  const separator = connectUrl.includes("?") ? "&" : "?";
+  return `${connectUrl}${separator}returnTo=${encodeURIComponent(returnTo)}`;
 }
 
 /**
@@ -51,6 +80,7 @@ export function ViewInSharePointButton({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [connectUrl, setConnectUrl] = useState<string | null>(null);
 
   const knownFileUrl = fileUrl?.trim() || "";
   const knownFolderUrl = folderUrl?.trim() || folderUrlProp?.trim() || "";
@@ -66,17 +96,19 @@ export function ViewInSharePointButton({
     };
 
     if (canEnsureProject && projectId) {
+      // GET resolves or provisions the project folder for any signed-in actor.
       const response = await fetch(
         `/api/projects/${encodeURIComponent(projectId)}/sharepoint`,
-        { method: "POST", credentials: "include", headers },
+        { method: "GET", credentials: "include", headers },
       );
       return readFolderUrl(response);
     }
 
     if (canEnsureCompany && companyId) {
+      // GET resolves or provisions /Companies/{Name}/Documents.
       const response = await fetch(
         `/api/companies/${encodeURIComponent(companyId)}/sharepoint`,
-        { method: "POST", credentials: "include", headers },
+        { method: "GET", credentials: "include", headers },
       );
       return readFolderUrl(response);
     }
@@ -95,7 +127,7 @@ export function ViewInSharePointButton({
       return readFolderUrl(response);
     }
 
-    throw new Error("No project, company or opportunity to open in SharePoint");
+    throw new SharePointOpenError("No project, company or opportunity to open in SharePoint");
   }, [
     canEnsureCompany,
     canEnsureDeal,
@@ -118,17 +150,28 @@ export function ViewInSharePointButton({
     if (knownFileUrl || folderUrlProp?.trim() || !lookupPath || !lookupId) return;
 
     let cancelled = false;
-    setLoading(true);
-    setError(null);
 
-    void fetch(lookupPath, {
-      credentials: "include",
-    })
-      .then((response) => readFolderUrl(response))
-      .then((url) => {
-        if (!cancelled) setFolderUrl(url);
+    void Promise.resolve()
+      .then(() => {
+        if (cancelled) return;
+        setLoading(true);
+        setError(null);
+        setConnectUrl(null);
+        return fetch(lookupPath, { credentials: "include" });
       })
-      .catch(() => {
+      .then((response) => {
+        if (!response || cancelled) return null;
+        return readFolderUrl(response);
+      })
+      .then((url) => {
+        if (!cancelled && url) setFolderUrl(url);
+      })
+      .catch((lookupError) => {
+        if (cancelled) return;
+        if (lookupError instanceof SharePointOpenError && lookupError.connectUrl) {
+          setConnectUrl(lookupError.connectUrl);
+          setError(lookupError.message);
+        }
         /* Lookup failed — the button still offers an on-demand open. */
       })
       .finally(() => {
@@ -144,12 +187,18 @@ export function ViewInSharePointButton({
     if (busy) return;
     setBusy(true);
     setError(null);
+    setConnectUrl(null);
     try {
       const url = await ensureFolder();
       setFolderUrl(url);
       window.open(url, "_blank", "noopener,noreferrer");
     } catch (openError) {
-      setError(openError instanceof Error ? openError.message : "Could not open SharePoint");
+      if (openError instanceof SharePointOpenError) {
+        setError(openError.message);
+        setConnectUrl(openError.connectUrl ?? null);
+      } else {
+        setError(openError instanceof Error ? openError.message : "Could not open SharePoint");
+      }
     } finally {
       setBusy(false);
     }
@@ -192,8 +241,19 @@ export function ViewInSharePointButton({
         {busy ? "Opening…" : "View in SharePoint"}
       </button>
       {error ? (
-        <span className="max-w-[280px] text-[11px] leading-snug text-thermal-red" role="alert">
-          {error}
+        <span className="max-w-[320px] text-[11px] leading-snug text-thermal-red" role="alert">
+          <span>{error}</span>
+          {connectUrl ? (
+            <>
+              {" "}
+              <a
+                href={m365ReconnectHref(connectUrl)}
+                className="font-semibold text-upcycle-orange underline underline-offset-2 hover:opacity-80"
+              >
+                Reconnect Microsoft 365 →
+              </a>
+            </>
+          ) : null}
         </span>
       ) : null}
     </span>
