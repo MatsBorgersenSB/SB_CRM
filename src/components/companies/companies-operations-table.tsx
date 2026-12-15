@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CompanyOperationsRow } from "@/lib/company-operations-data";
 import type { CompanyListColumnVisibility } from "@/lib/company-list-columns";
 import { CompanyTypeBadges } from "@/components/companies/company-type-badges";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/workspace-table";
 import type { Company, SharePointPerson } from "@/types/company";
 import type { StandardBioUserRecord } from "@/types/user-access";
+import { company360Href } from "@/types/company-360";
 
 type SortKey =
   | "company"
@@ -40,6 +41,7 @@ export function CompaniesOperationsTable({
   columnVisibility,
   assignableUsers = [],
   canReassignOwner = false,
+  canManage = false,
   savingOwnerId = null,
   onOwnerChange,
 }: {
@@ -48,6 +50,8 @@ export function CompaniesOperationsTable({
   columnVisibility: CompanyListColumnVisibility;
   assignableUsers?: StandardBioUserRecord[];
   canReassignOwner?: boolean;
+  /** Show row Edit / Open manage menu when the user may maintain companies. */
+  canManage?: boolean;
   savingOwnerId?: string | null;
   onOwnerChange?: (companyId: string, owner: SharePointPerson) => void;
 }) {
@@ -120,12 +124,13 @@ export function CompaniesOperationsTable({
   return (
     <WorkspaceTable freezeHeader>
       <colgroup>
-        <col className={showIndustrySector ? "w-[18%]" : "w-[22%]"} />
-        <col className={showIndustrySector ? "w-[12%]" : "w-[14%]"} />
-        <col className={showIndustrySector ? "w-[28%]" : "w-[36%]"} />
-        {showIndustrySector ? <col className="w-[14%]" /> : null}
-        <col className={showIndustrySector ? "w-[13%]" : "w-[13%]"} />
-        <col className={showIndustrySector ? "w-[15%]" : "w-[15%]"} />
+        <col className={showIndustrySector ? "w-[17%]" : "w-[21%]"} />
+        <col className={showIndustrySector ? "w-[11%]" : "w-[13%]"} />
+        <col className={showIndustrySector ? "w-[26%]" : "w-[34%]"} />
+        {showIndustrySector ? <col className="w-[13%]" /> : null}
+        <col className={showIndustrySector ? "w-[12%]" : "w-[12%]"} />
+        <col className={showIndustrySector ? "w-[14%]" : "w-[14%]"} />
+        {canManage ? <col className="w-[7%]" /> : null}
       </colgroup>
       <WorkspaceTableHead>
         <WorkspaceTableHeadRow>
@@ -162,6 +167,11 @@ export function CompaniesOperationsTable({
           <WorkspaceTableHeadCell sortDirection={dirFor("owner")} onSort={() => toggleSort("owner")}>
             Owner
           </WorkspaceTableHeadCell>
+          {canManage ? (
+            <WorkspaceTableHeadCell className="w-[1%] text-right">
+              <span className="sr-only">Manage</span>
+            </WorkspaceTableHeadCell>
+          ) : null}
         </WorkspaceTableHeadRow>
       </WorkspaceTableHead>
       <WorkspaceTableBody>
@@ -237,10 +247,89 @@ export function CompaniesOperationsTable({
                 <span className="text-carbon-blue/65">Unassigned</span>
               )}
             </WorkspaceTableBodyCell>
+            {canManage ? (
+              <WorkspaceTableBodyCell className="text-right">
+                <CompanyRowManageMenu
+                  companyName={row.companyName}
+                  openHref={row.companyHref}
+                  editHref={`${company360Href(row.companyId)}?edit=1`}
+                />
+              </WorkspaceTableBodyCell>
+            ) : null}
           </WorkspaceTableBodyRow>
         ))}
       </WorkspaceTableBody>
     </WorkspaceTable>
+  );
+}
+
+function CompanyRowManageMenu({
+  companyName,
+  openHref,
+  editHref,
+}: {
+  companyName: string;
+  openHref: string;
+  editHref: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative inline-flex justify-end">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Manage ${companyName}`}
+        title="Manage"
+        onClick={() => setOpen((value) => !value)}
+        className="inline-flex items-center border border-carbon-blue/12 px-2 py-0.5 text-[12px] font-semibold tracking-wider text-carbon-blue/50 transition-colors hover:border-upcycle-orange/30 hover:text-upcycle-orange"
+      >
+        ···
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 z-40 mt-1 min-w-[9.5rem] border border-carbon-blue/15 bg-white py-1 shadow-lg"
+        >
+          <Link
+            role="menuitem"
+            href={openHref}
+            className="block px-3 py-1.5 text-left text-[12px] text-carbon-blue/75 hover:bg-carbon-blue/[0.04] hover:text-upcycle-orange"
+            onClick={() => setOpen(false)}
+          >
+            Open
+          </Link>
+          <Link
+            role="menuitem"
+            href={editHref}
+            className="block px-3 py-1.5 text-left text-[12px] text-carbon-blue/75 hover:bg-carbon-blue/[0.04] hover:text-upcycle-orange"
+            onClick={() => setOpen(false)}
+          >
+            Edit
+          </Link>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

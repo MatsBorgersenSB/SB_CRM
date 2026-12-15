@@ -76,6 +76,7 @@ export function CompanyWorkspaceHeader({
   linkedDeals = [],
   linkedProjects = [],
   onConnectOpportunity,
+  onNewOpportunity,
   onConnectProject,
   onExecuteRecommendedAction,
 }: {
@@ -96,6 +97,7 @@ export function CompanyWorkspaceHeader({
   linkedDeals?: PipelineRow[];
   linkedProjects?: Project[];
   onConnectOpportunity?: () => void;
+  onNewOpportunity?: () => void;
   onConnectProject?: () => void;
   onExecuteRecommendedAction?: (actionLabel: string) => void;
 }) {
@@ -292,13 +294,22 @@ export function CompanyWorkspaceHeader({
               </DealLink>
             ))
           )}
+          {onNewOpportunity ? (
+            <button
+              type="button"
+              onClick={onNewOpportunity}
+              className="inline-flex items-center gap-1 border border-upcycle-orange/30 bg-upcycle-orange/[0.06] px-2 py-0.5 text-[11px] font-semibold text-upcycle-orange transition-colors hover:bg-upcycle-orange/15"
+            >
+              + New opportunity
+            </button>
+          ) : null}
           {onConnectOpportunity ? (
             <button
               type="button"
               onClick={onConnectOpportunity}
-              className="inline-flex items-center gap-1 border border-upcycle-orange/30 bg-upcycle-orange/[0.06] px-2 py-0.5 text-[11px] font-semibold text-upcycle-orange transition-colors hover:bg-upcycle-orange/15"
+              className="inline-flex items-center gap-1 border border-carbon-blue/12 px-2 py-0.5 text-[11px] font-semibold text-carbon-blue/65 transition-colors hover:border-upcycle-orange/30 hover:text-upcycle-orange"
             >
-              + Connect opportunity
+              + Connect existing
             </button>
           ) : null}
         </div>

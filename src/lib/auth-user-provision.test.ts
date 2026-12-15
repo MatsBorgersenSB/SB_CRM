@@ -14,14 +14,14 @@ describe("auth-user-provision helpers", () => {
     assert.equal(isInternalEmail("person@partner.example"), false);
   });
 
-  it("maps enterprise roles to least-privilege SmartCRM tiers", () => {
+  it("maps enterprise roles to SmartCRM tiers (REP = commercial)", () => {
     assert.equal(accessRoleFromEnterprise("ADMIN"), "superuser");
     assert.equal(accessRoleFromEnterprise("MANAGER"), "commercial");
-    assert.equal(accessRoleFromEnterprise("REP"), "engineer");
+    assert.equal(accessRoleFromEnterprise("REP"), "commercial");
   });
 
   it("prefers persisted accessRole over enterprise Role", () => {
     assert.equal(coerceStoredAccessRole("commercial", "ADMIN"), "commercial");
-    assert.equal(coerceStoredAccessRole(null, "REP"), "engineer");
+    assert.equal(coerceStoredAccessRole(null, "REP"), "commercial");
   });
 });

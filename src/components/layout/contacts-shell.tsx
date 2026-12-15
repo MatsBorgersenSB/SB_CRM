@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ContactSpreadsheetImportPanel } from "@/components/contacts/contact-spreadsheet-import-panel";
 import { QuickImportPanel } from "@/components/companies/quick-import-panel";
 import { WebsiteDiscoveryPanel } from "@/components/companies/website-discovery-panel";
@@ -63,6 +63,17 @@ const DEFAULT_FILTERS: WorkspaceFilterValues = {
   relationship: "all",
 };
 
+function contactToolFromSearchParam(value: string | null): ContactsWorkspaceTool {
+  const key = value?.trim().toLowerCase() ?? "";
+  if (key === "contact" || key === "new-contact" || key === "1" || key === "true") {
+    return "new-contact";
+  }
+  if (key === "quick-import") return "quick-import";
+  if (key === "website-discovery") return "website-discovery";
+  if (key === "bulk-import") return "bulk-import";
+  return null;
+}
+
 export function ContactsShell({
   companies,
   pipelines,
@@ -73,6 +84,7 @@ export function ContactsShell({
 }: ContactsShellProps) {
   const { user } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const lastMailByEmail = useMemo(() => lastMailByEmailFromRecord(correspondence), [correspondence]);
   const [companyRows, setCompanyRows] = useState(companies);
   // Rows follow the server data; reset local edits whenever fresh data arrives.
@@ -89,6 +101,18 @@ export function ContactsShell({
 
   const closeActiveTool = useCallback(() => setActiveTool(null), []);
   useEscapeKey(Boolean(activeTool), closeActiveTool);
+
+  // Deep link: /contacts?create=contact
+  useEffect(() => {
+    const next = contactToolFromSearchParam(searchParams.get("create"));
+    if (!next) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot deep link into create tool
+    setActiveTool(next);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("create");
+    const qs = params.toString();
+    router.replace(qs ? `/contacts?${qs}` : "/contacts", { scroll: false });
+  }, [searchParams, router]);
 
   const applyBridge = useCallback(
     (patch: { filters?: WorkspaceFilterValues; search?: string; owner?: string }) => {

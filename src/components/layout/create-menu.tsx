@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Building2,
   CalendarPlus,
   Video,
   ChevronRight,
@@ -12,8 +13,10 @@ import {
   FileText,
   Mail,
   Presentation,
+  Target,
   Upload,
   Plus,
+  UserPlus,
 } from "lucide-react";
 import { ActivityCreateWizard } from "@/components/activities/activity-create-wizard";
 import { MailComposeModal } from "@/components/emails/mail-compose-modal";
@@ -26,6 +29,7 @@ import {
 } from "@/lib/add-document-intent";
 import { cn } from "@/lib/cn";
 import { markDocumentIntent } from "@/lib/create-document-intent";
+import { canCreateCompany } from "@/lib/permissions";
 import type { Activity, CreateActivityInput } from "@/types/activity";
 import type { Company } from "@/types/company";
 import type { PipelineRow } from "@/types/pipeline";
@@ -153,7 +157,7 @@ type DocumentAction =
   | { kind: "other" };
 
 /**
- * One Create control: Activity · Mail · Meeting · Document (Memo / Presentation / Spreadsheet / Upload).
+ * One Create control: New Company · New Contact · Activity · Mail · Meeting · Document.
  * Always visible — never behind Overview / Understanding / Work tabs.
  */
 export function CreateMenu({
@@ -167,6 +171,8 @@ export function CreateMenu({
   mailTo,
   meetingSubject,
   onActivityCreated,
+  /** Company 360: open create-opportunity on this company (no route jump). */
+  onCreateOpportunity,
 }: {
   showMail?: boolean;
   variant?: "sidebar" | "header";
@@ -177,10 +183,12 @@ export function CreateMenu({
   mailTo?: string;
   meetingSubject?: string;
   onActivityCreated?: (created?: Activity) => void;
+  onCreateOpportunity?: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user } = useAuth();
+  const canCreateEntities = canCreateCompany(user.role);
   const [open, setOpen] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
   const [box, setBox] = useState<MenuBox | null>(null);
@@ -358,7 +366,7 @@ export function CreateMenu({
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label="Create"
-          title="Create activity, mail, meeting, or document"
+          title="Create company, contact, activity, mail, meeting, or document"
           onClick={() => {
             setDocsOpen(false);
             setOpen((value) => !value);
@@ -377,6 +385,49 @@ export function CreateMenu({
                 style={{ top: box.top, left: box.left, maxHeight: box.maxHeight }}
                 className="fixed z-[80] min-w-[16rem] overflow-y-auto border border-carbon-blue/15 bg-white py-1 shadow-lg"
               >
+                {canCreateEntities ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={itemClass}
+                      onClick={() => {
+                        setOpen(false);
+                        router.push("/companies?create=company");
+                      }}
+                    >
+                      <Building2 className="size-3.5 text-upcycle-orange" strokeWidth={2} />
+                      New Company
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={itemClass}
+                      onClick={() => {
+                        setOpen(false);
+                        router.push("/contacts?create=contact");
+                      }}
+                    >
+                      <UserPlus className="size-3.5 text-upcycle-orange" strokeWidth={2} />
+                      New Contact
+                    </button>
+                    {onCreateOpportunity ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={itemClass}
+                        onClick={() => {
+                          setOpen(false);
+                          onCreateOpportunity();
+                        }}
+                      >
+                        <Target className="size-3.5 text-upcycle-orange" strokeWidth={2} />
+                        New Opportunity
+                      </button>
+                    ) : null}
+                    <div className="my-1 border-t border-carbon-blue/10" role="separator" />
+                  </>
+                ) : null}
                 <button
                   type="button"
                   role="menuitem"

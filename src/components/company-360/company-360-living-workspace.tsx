@@ -68,7 +68,7 @@ import {
 import { hasConfirmedCompetitorKnowledge } from "@/lib/competitor-brief";
 import { type CompanyCorrespondenceEvidence } from "@/lib/company-correspondence";
 import { filterDismissedAttentionItems } from "@/lib/attention-dismiss-store";
-import { companyRouteKey } from "@/types/company-360";
+import { company360Href, companyRouteKey } from "@/types/company-360";
 import {
   companyLivingPageSection,
   companyMissionControlHref,
@@ -165,7 +165,21 @@ export function Company360LivingWorkspace({
     { runOnMount: false },
   );
   const [activeTool, setActiveTool] = useState<Company360ActiveTool>(null);
+
+  // Deep link: /companies/[id]?edit=1 opens Edit Company immediately
+  useEffect(() => {
+    const edit = searchParams.get("edit")?.trim().toLowerCase();
+    if (edit !== "1" && edit !== "true" && edit !== "company") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot deep link into Edit Company
+    setActiveTool("edit-company");
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("edit");
+    const qs = params.toString();
+    const base = company360Href(company);
+    router.replace(qs ? `${base}?${qs}` : base, { scroll: false });
+  }, [searchParams, router, company]);
   const [createRequestId, setCreateRequestId] = useState(0);
+  const [createOpportunityRequestId, setCreateOpportunityRequestId] = useState(0);
   const [attentionDismissTick, setAttentionDismissTick] = useState(0);
   // true only after hydration, so server and first client render agree
   const attentionHydrated = useSyncExternalStore(subscribeNever, () => true, () => false);
@@ -395,14 +409,15 @@ export function Company360LivingWorkspace({
     }
   }, []);
 
+  const handleNewOpportunity = useCallback(() => {
+    setActiveTool(null);
+    setOpportunitiesRevealed(true);
+    setCreateOpportunityRequestId((value) => value + 1);
+  }, []);
+
   const openOpportunityFromMail = (draft: MailOpportunityDraft) => {
+    setOpportunitiesRevealed(true);
     setMailRequest({ id: Date.now(), draft });
-    window.requestAnimationFrame(() => {
-      document.getElementById("opportunities")?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    });
   };
 
   const handleOpportunityCreated = async (deal: { id: string }) => {
@@ -452,7 +467,8 @@ export function Company360LivingWorkspace({
         return;
       }
       if (lower.includes("opportunity") || lower.includes("deal")) {
-        handleConnectOpportunity();
+        if (canCreateOpp) handleNewOpportunity();
+        else handleConnectOpportunity();
         return;
       }
       if (lower.includes("document")) {
@@ -466,7 +482,13 @@ export function Company360LivingWorkspace({
       const targetId = visibleAttentionItems.length > 0 ? "attention" : "contacts";
       jumpToWorkspaceSection(targetId);
     },
-    [handleNewContact, handleConnectOpportunity, visibleAttentionItems.length],
+    [
+      handleNewContact,
+      handleNewOpportunity,
+      handleConnectOpportunity,
+      canCreateOpp,
+      visibleAttentionItems.length,
+    ],
   );
 
   // Opportunities stay on the page when any are linked, for every sell-to company,
@@ -553,6 +575,7 @@ export function Company360LivingWorkspace({
                   activeTool={activeTool}
                   onToolChange={setActiveTool}
                   onNewContact={handleNewContact}
+                  onNewOpportunity={canCreateOpp ? handleNewOpportunity : undefined}
                 />
               </div>
               <CompanyInlineEditPanel
@@ -580,6 +603,7 @@ export function Company360LivingWorkspace({
               linkedDeals={linkedPipelines}
               linkedProjects={linkedProjects}
               onConnectOpportunity={canLinkOpp ? handleConnectOpportunity : undefined}
+              onNewOpportunity={canCreateOpp ? handleNewOpportunity : undefined}
               onConnectProject={canLinkProj ? handleConnectProject : undefined}
               onExecuteRecommendedAction={handleExecuteRecommendedAction}
               trailing={
@@ -598,12 +622,14 @@ export function Company360LivingWorkspace({
                     }
                     meetingSubject={company.Title}
                     onActivityCreated={handleActivityAdded}
+                    onCreateOpportunity={canCreateOpp ? handleNewOpportunity : undefined}
                   />
                   <Company360ActionsBar
                     role={role}
                     activeTool={activeTool}
                     onToolChange={setActiveTool}
                     onNewContact={handleNewContact}
+                    onNewOpportunity={canCreateOpp ? handleNewOpportunity : undefined}
                   />
                 </div>
               }
@@ -669,6 +695,8 @@ export function Company360LivingWorkspace({
         onProjectUpdated={onProjectUpdated}
         createRequestId={createRequestId}
         linkOpportunityRequestId={linkOpportunityRequestId}
+        createOpportunityRequestId={createOpportunityRequestId}
+        onRequestCreateOpportunity={canCreateOpp ? handleNewOpportunity : undefined}
         lastMailByContactId={lastMailByContactId}
         outlook={
           <WorkspacePanel title="Recent Outlook" id="outlook" icon="email">

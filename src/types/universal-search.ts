@@ -147,14 +147,14 @@ export const SEARCH_COMMANDS: SearchCommand[] = [
     id: "create-company",
     label: "Create Company",
     description: "Add a new account to SmartCRM",
-    href: "/companies?tools=1",
+    href: "/companies?create=company",
     keywords: ["create company", "new company", "add company"],
   },
   {
     id: "create-contact",
     label: "Create Contact",
     description: "Add a stakeholder to an account",
-    href: "/companies?tools=1",
+    href: "/contacts?create=contact",
     keywords: ["create contact", "new contact", "add contact"],
   },
   {

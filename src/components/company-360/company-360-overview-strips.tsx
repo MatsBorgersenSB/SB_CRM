@@ -142,6 +142,8 @@ function OpportunitiesOverviewStrip({
   onOpportunityCreated,
   onMailDraftDismiss,
   linkRequestId = 0,
+  createOpportunityRequestId = 0,
+  onRequestCreateOpportunity,
 }: {
   company: Company;
   companies: Company[];
@@ -164,11 +166,21 @@ function OpportunitiesOverviewStrip({
   onOpportunityCreated?: (deal: PipelineRow) => void | Promise<void>;
   onMailDraftDismiss?: () => void;
   linkRequestId?: number;
+  createOpportunityRequestId?: number;
+  onRequestCreateOpportunity?: () => void;
 }) {
-  const [createRequestId, setCreateRequestId] = useState(0);
+  const [localCreateRequestId, setLocalCreateRequestId] = useState(0);
   const [deleteDealId, setDeleteDealId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const canDelete = Boolean(onDeleteOpportunity);
+  const resolvedCreateRequestId = Math.max(
+    createOpportunityRequestId,
+    localCreateRequestId,
+  );
+  const requestCreate = () => {
+    if (onRequestCreateOpportunity) onRequestCreateOpportunity();
+    else setLocalCreateRequestId((value) => value + 1);
+  };
 
   const rows = useMemo(() => {
     const sorted = [...deals].sort((a, b) => {
@@ -201,11 +213,11 @@ function OpportunitiesOverviewStrip({
         canCreate ? (
           <button
             type="button"
-            onClick={() => setCreateRequestId((value) => value + 1)}
+            onClick={requestCreate}
             className="inline-flex items-center gap-1 text-[12px] font-semibold text-upcycle-orange transition-colors hover:text-carbon-blue"
           >
             <SmartCRMIcon name="add" size="xs" />
-            Create Opportunity
+            New opportunity
           </button>
         ) : undefined
       }
@@ -323,13 +335,14 @@ function OpportunitiesOverviewStrip({
           onCreateOpportunity={onCreateOpportunity}
           onAssignStakeholder={onAssignStakeholder}
           onCompanyUpdated={onCompanyUpdated}
-          createRequestId={createRequestId}
+          createRequestId={resolvedCreateRequestId}
           linkRequestId={linkRequestId}
           mailRequest={mailRequest}
           onOpportunityCreated={onOpportunityCreated}
           onMailDraftDismiss={onMailDraftDismiss}
           hideTable
           showCreateTrigger={false}
+          presentCreateAsModal
         />
       ) : null}
     </WorkspacePanel>
@@ -357,6 +370,8 @@ export function Company360OverviewStrips({
   onProjectUpdated,
   createRequestId,
   linkOpportunityRequestId = 0,
+  createOpportunityRequestId = 0,
+  onRequestCreateOpportunity,
   lastMailByContactId,
   outlook,
   showOpportunities = true,
@@ -386,6 +401,8 @@ export function Company360OverviewStrips({
   onProjectUpdated?: (project: Project) => void;
   createRequestId?: number;
   linkOpportunityRequestId?: number;
+  createOpportunityRequestId?: number;
+  onRequestCreateOpportunity?: () => void;
   lastMailByContactId?: Record<string, string>;
   outlook?: ReactNode;
   /** False folds an empty Opportunities panel away (the page shows a one-line "nothing linked"). */
@@ -443,6 +460,8 @@ export function Company360OverviewStrips({
           onOpportunityCreated={onOpportunityCreated}
           onMailDraftDismiss={onMailDraftDismiss}
           linkRequestId={linkOpportunityRequestId}
+          createOpportunityRequestId={createOpportunityRequestId}
+          onRequestCreateOpportunity={onRequestCreateOpportunity}
         />
       ) : null}
     </>

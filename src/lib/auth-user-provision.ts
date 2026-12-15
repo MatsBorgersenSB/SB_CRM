@@ -42,6 +42,8 @@ export function accessRoleFromEnterprise(role: Role): UserRole {
     case "MANAGER":
       return "commercial";
     case "REP":
+      // Sales reps create and maintain accounts — commercial, not engineer.
+      return "commercial";
     default:
       return "engineer";
   }

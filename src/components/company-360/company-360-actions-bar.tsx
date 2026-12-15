@@ -15,6 +15,7 @@ type Company360ActionsBarProps = {
   activeTool: Company360ActiveTool;
   onToolChange: (tool: Company360ActiveTool) => void;
   onNewContact: () => void;
+  onNewOpportunity?: () => void;
 };
 
 /**
@@ -25,6 +26,7 @@ export function Company360ActionsBar({
   activeTool,
   onToolChange,
   onNewContact,
+  onNewOpportunity,
 }: Company360ActionsBarProps) {
   const canManage = canCreateCompany(role);
   const [open, setOpen] = useState(false);
@@ -68,6 +70,15 @@ export function Company360ActionsBar({
       >
         + New contact
       </button>
+      {onNewOpportunity ? (
+        <button
+          type="button"
+          onClick={onNewOpportunity}
+          className="inline-flex items-center border border-carbon-blue/15 bg-white px-2.5 py-1 text-[12px] font-semibold text-carbon-blue transition-colors hover:border-upcycle-orange/40 hover:text-upcycle-orange"
+        >
+          + New opportunity
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={() => toggle("edit-company")}
@@ -108,6 +119,12 @@ export function Company360ActionsBar({
             label="New Contact"
             onClick={() => run(onNewContact)}
           />
+          {onNewOpportunity ? (
+            <OverflowItem
+              label="New Opportunity"
+              onClick={() => run(onNewOpportunity)}
+            />
+          ) : null}
           <OverflowItem
             label={activeTool === "edit-company" ? "Close Edit Company" : "Edit Company"}
             onClick={() => run(() => toggle("edit-company"))}

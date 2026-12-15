@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { ContactsShell } from "@/components/layout/contacts-shell";
+import { WorkspaceLoading } from "@/components/ui/workspace-feedback";
 import { compactCorrespondenceForLists } from "@/lib/company-correspondence";
 import { loadCorrespondenceEvidenceByCompanyId } from "@/lib/company-correspondence-data";
 import {
@@ -26,13 +28,15 @@ export default async function ContactsPage() {
   );
 
   return (
-    <ContactsShell
-      companies={companies}
-      pipelines={pipelines}
-      activities={activities}
-      outlookEvidence={outlookEvidence}
-      correspondence={correspondence}
-      assignableUsers={assignableUsers}
-    />
+    <Suspense fallback={<WorkspaceLoading label="Loading people" />}>
+      <ContactsShell
+        companies={companies}
+        pipelines={pipelines}
+        activities={activities}
+        outlookEvidence={outlookEvidence}
+        correspondence={correspondence}
+        assignableUsers={assignableUsers}
+      />
+    </Suspense>
   );
 }

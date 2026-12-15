@@ -1,7 +1,8 @@
 "use client";
 
 import { RegionalDateInput } from "@/components/ui/regional-inputs";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CommercialPackage } from "@/types/commercial-package";
 import type { Company } from "@/types/company";
 import type { Contact } from "@/types/contact";
@@ -31,6 +32,7 @@ import {
 import { linkCompanyToOpportunity } from "@/lib/sync-company-opportunity-link";
 import type { MailOpportunityDraft } from "@/lib/mail-opportunity-draft";
 import { useAuth } from "@/context/auth-context";
+import { useEscapeKey } from "@/hooks/use-escape-key";
 import { useWhenChanged } from "@/hooks/use-when-changed";
 
 type CreateFormState = {
@@ -71,6 +73,8 @@ export function CompanyOpportunitiesSection({
   /** When false, parent owns the Create Opportunity trigger (e.g. panel header). */
   showCreateTrigger = true,
   hideTable = false,
+  /** Apple-simple: create stays on this company view as a modal (no scroll hunt). */
+  presentCreateAsModal = false,
 }: {
   deals: PipelineRow[];
   allPipelines?: PipelineRow[];
@@ -95,6 +99,7 @@ export function CompanyOpportunitiesSection({
   showCreateTrigger?: boolean;
   /** Parent already lists deals — keep create/link only. */
   hideTable?: boolean;
+  presentCreateAsModal?: boolean;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -232,6 +237,18 @@ export function CompanyOpportunitiesSection({
     setCreateOpen(true);
   };
 
+  const dismissCreateFlow = useCallback(() => {
+    setCreateOpen(false);
+    setCreatedDeal(null);
+    setStakeholderOpen(false);
+    setError(null);
+    setForm(EMPTY_FORM);
+    onMailDraftDismiss?.();
+  }, [onMailDraftDismiss]);
+
+  const modalActive = presentCreateAsModal && canCreate && (createOpen || Boolean(createdDeal));
+  useEscapeKey(modalActive, dismissCreateFlow);
+
   const handleCreate = async () => {
     if (!onCreateOpportunity || !isValid) return;
     setSaving(true);
@@ -323,14 +340,347 @@ export function CompanyOpportunitiesSection({
       </button>
     ) : null;
 
-  if (createOnly && !showCreateTrigger && !createOpen && !createdDeal) {
+  if (
+    createOnly &&
+    !showCreateTrigger &&
+    !createOpen &&
+    !createdDeal &&
+    !presentCreateAsModal
+  ) {
     return null;
+  }
+
+  const createFormPanel =
+    createOpen && canCreate ? (
+      <div className={presentCreateAsModal ? undefined : "border border-carbon-blue/10 bg-carbon-blue/[0.02] p-4"}>
+        {presentCreateAsModal ? null : (
+          <p className="mb-3 text-[13px] font-medium text-carbon-blue">
+            New opportunity for {company.Title}
+          </p>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block sm:col-span-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
+              Opportunity Name
+            </span>
+            <input
+              type="text"
+              value={form.assetName}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, assetName: event.target.value }))
+              }
+              placeholder="e.g. Ottem pyrolysis unit"
+              className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
+              autoFocus
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
+              Opportunity Type
+            </span>
+            <select
+              value={form.companyRole}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  companyRole: event.target.value as CompanyRole,
+                }))
+              }
+              className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
+            >
+              {COMPANY_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
+              Expected Decision Date{" "}
+              <span className="font-medium normal-case">(optional)</span>
+            </span>
+            <RegionalDateInput
+              value={form.expectedCloseDate}
+              onValueChange={(next) =>
+                setForm((current) => ({
+                  ...current,
+                  expectedCloseDate: next,
+                }))
+              }
+              className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
+            />
+          </label>
+          <div className="sm:col-span-2">
+            <OpportunityValueFields
+              salesValue={form.salesValue}
+              currency={form.currency}
+              disabled={saving}
+              onSalesValueChange={(salesValue) =>
+                setForm((current) => ({ ...current, salesValue }))
+              }
+              onCurrencyChange={(currency) =>
+                setForm((current) => ({ ...current, currency }))
+              }
+            />
+          </div>
+          {mailRequest?.draft.knownFromMail ? (
+            <p className="sm:col-span-2 text-[13px] leading-relaxed text-carbon-blue/70">
+              From this mail: {mailRequest.draft.knownFromMail}
+            </p>
+          ) : null}
+          <div className="sm:col-span-2">
+            <OpportunityOfferingsPicker
+              selectedIds={form.offeringIds}
+              onChange={(offeringIds) =>
+                setForm((current) => ({ ...current, offeringIds }))
+              }
+              disabled={saving}
+              required
+              label="Selected offerings"
+              helper="What we are selling — SmartAssist uses this to qualify and recommend next steps."
+              defaultOpen={form.offeringIds.length === 0}
+            />
+          </div>
+        </div>
+        {error ? <p className="mt-3 text-[13px] text-thermal-red">{error}</p> : null}
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            disabled={saving || !isValid}
+            onClick={() => void handleCreate()}
+            className="border border-upcycle-orange bg-upcycle-orange px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {saving ? "Creating…" : "Create Opportunity"}
+          </button>
+          <button
+            type="button"
+            onClick={dismissCreateFlow}
+            className="px-3 py-1.5 text-xs font-semibold text-carbon-blue/55 hover:text-carbon-blue"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const createdDealPanel = createdDeal ? (
+    <div
+      className={
+        presentCreateAsModal
+          ? undefined
+          : "border border-upcycle-orange/20 bg-upcycle-orange/[0.04] p-4"
+      }
+    >
+      <p className="text-[13px] font-medium text-carbon-blue">
+        Opportunity created:{" "}
+        <DealLink dealId={createdDeal.id} className="text-upcycle-orange hover:underline">
+          {createdDeal.assetName}
+        </DealLink>
+      </p>
+      <p className="mt-1 text-[12px] text-carbon-blue/55">
+        {formatDealValue(createdDeal.currency, createdDeal.salesValue)}
+        {createdDeal.expectedCloseDate
+          ? ` · Decision target ${createdDeal.expectedCloseDate}`
+          : ""}
+        {` · ${formatOfferingLabels(createdDeal.offeringIds)}`}
+      </p>
+
+      {canManageStakeholders ? (
+        stakeholderOpen ? (
+          <div className="mt-4 border border-carbon-blue/10 bg-white p-3">
+            <p className="text-[12px] font-semibold text-carbon-blue">
+              Add stakeholder from {company.Title}
+            </p>
+            {suggestedContacts.length > 0 ? (
+              <div className="mt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
+                  Suggested contacts
+                </p>
+                <ul className="mt-2 flex flex-col gap-1.5">
+                  {suggestedContacts.slice(0, 5).map((contact) => {
+                    const active = selectedContactId === contact.ContactID;
+                    return (
+                      <li key={contact.ContactID}>
+                        <button
+                          type="button"
+                          onClick={() => selectSuggestedContact(contact)}
+                          className={`w-full border px-3 py-2 text-left text-[13px] transition-colors ${
+                            active
+                              ? "border-upcycle-orange/40 bg-upcycle-orange/10 text-carbon-blue"
+                              : "border-carbon-blue/10 text-carbon-blue/75 hover:border-upcycle-orange/25"
+                          }`}
+                        >
+                          <span className="font-semibold">
+                            {getContactDisplayName(contact)}
+                          </span>
+                          {contact.JobTitle?.trim() || contact.Role?.trim() ? (
+                            <span className="mt-0.5 block text-[12px] text-carbon-blue/55">
+                              {contact.JobTitle?.trim() || contact.Role?.trim()}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : (
+              <p className="mt-2 text-[13px] text-carbon-blue/65">
+                No contacts on this company yet. Add contacts first, then assign stakeholders.
+              </p>
+            )}
+
+            {suggestedContacts.length > 5 ? (
+              <label className="mt-3 block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
+                  Or choose another contact
+                </span>
+                <select
+                  value={selectedContactId}
+                  onChange={(event) => {
+                    const contact = suggestedContacts.find(
+                      (entry) => entry.ContactID === event.target.value,
+                    );
+                    if (contact) selectSuggestedContact(contact);
+                    else setSelectedContactId(event.target.value);
+                  }}
+                  className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
+                >
+                  <option value="">Select contact…</option>
+                  {suggestedContacts.map((contact) => (
+                    <option key={contact.ContactID} value={contact.ContactID}>
+                      {formatSuggestedContactLabel(contact)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            <div className="mt-3">
+              <StakeholderRoleSelect
+                value={stakeholderRole}
+                extraRoles={extraRoles}
+                onChange={setStakeholderRole}
+                disabled={savingStakeholder}
+              />
+            </div>
+
+            {selectedContact ? (
+              <p className="mt-2 text-[12px] text-carbon-blue/55">
+                Suggested role from title: {suggestOpportunityRoleForContact(selectedContact)}
+              </p>
+            ) : null}
+
+            {error ? <p className="mt-2 text-[13px] text-thermal-red">{error}</p> : null}
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={
+                  savingStakeholder ||
+                  !selectedContactId ||
+                  !resolvedRole ||
+                  suggestedContacts.length === 0
+                }
+                onClick={() => void handleAddStakeholder()}
+                className="border border-upcycle-orange bg-upcycle-orange px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {savingStakeholder ? "Adding…" : "Add Stakeholder"}
+              </button>
+              <button
+                type="button"
+                onClick={dismissCreateFlow}
+                className="px-3 py-1.5 text-xs font-semibold text-carbon-blue/55 hover:text-carbon-blue"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setStakeholderOpen(true)}
+              className="inline-flex items-center gap-1.5 border border-carbon-blue/12 px-3 py-1.5 text-[12px] font-semibold text-carbon-blue/65 transition-colors hover:border-upcycle-orange/30 hover:text-upcycle-orange"
+            >
+              <SmartCRMIcon name="add" size="xs" />
+              Add Stakeholder
+            </button>
+            <button
+              type="button"
+              onClick={dismissCreateFlow}
+              className="px-3 py-1.5 text-[12px] font-semibold text-carbon-blue/65 hover:text-carbon-blue"
+            >
+              Dismiss
+            </button>
+          </div>
+        )
+      ) : (
+        <button
+          type="button"
+          onClick={dismissCreateFlow}
+          className="mt-3 px-3 py-1.5 text-[12px] font-semibold text-carbon-blue/65 hover:text-carbon-blue"
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const createFlow = (
+    <>
+      {createFormPanel}
+      {createdDealPanel}
+    </>
+  );
+
+  const createModal =
+    typeof document !== "undefined" && modalActive
+      ? createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 pt-[8vh]"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) dismissCreateFlow();
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={createOpen ? "New opportunity" : "Opportunity created"}
+              className="w-full max-w-lg border border-carbon-blue/15 bg-white p-5 shadow-xl"
+            >
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[15px] font-semibold text-carbon-blue">
+                    {createOpen ? "New opportunity" : "Opportunity created"}
+                  </p>
+                  <p className="mt-0.5 text-[13px] text-carbon-blue/60">{company.Title}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissCreateFlow}
+                  className="text-[12px] font-semibold text-carbon-blue/50 hover:text-carbon-blue"
+                  aria-label="Close"
+                >
+                  Close
+                </button>
+              </div>
+              {createFlow}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  if (createOnly && !showCreateTrigger && !createOpen && !createdDeal && presentCreateAsModal) {
+    return createModal;
   }
 
   return (
     <div
       className={
-        createOnly && (createOpen || createdDeal)
+        createOnly && (createOpen || createdDeal) && !presentCreateAsModal
           ? "mt-3 flex flex-col gap-4"
           : "flex flex-col gap-4"
       }
@@ -429,282 +779,8 @@ export function CompanyOpportunitiesSection({
         </div>
       ) : null}
 
-      {createOpen && canCreate ? (
-        <div className="border border-carbon-blue/10 bg-carbon-blue/[0.02] p-4">
-          <p className="mb-3 text-[13px] font-medium text-carbon-blue">
-            New opportunity for {company.Title}
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
-                Opportunity Name
-              </span>
-              <input
-                type="text"
-                value={form.assetName}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, assetName: event.target.value }))
-                }
-                placeholder="e.g. Ottem pyrolysis unit"
-                className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
-                autoFocus
-              />
-            </label>
-            <label className="block">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
-                Opportunity Type
-              </span>
-              <select
-                value={form.companyRole}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    companyRole: event.target.value as CompanyRole,
-                  }))
-                }
-                className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
-              >
-                {COMPANY_ROLES.map((role) => (
-                  <option key={role} value={role}>
-                    {role}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
-                Expected Decision Date{" "}
-                <span className="font-medium normal-case">(optional)</span>
-              </span>
-              <RegionalDateInput
-                value={form.expectedCloseDate}
-                onValueChange={(next) =>
-                  setForm((current) => ({
-                    ...current,
-                    expectedCloseDate: next,
-                  }))
-                }
-                className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
-              />
-            </label>
-            <div className="sm:col-span-2">
-              <OpportunityValueFields
-                salesValue={form.salesValue}
-                currency={form.currency}
-                disabled={saving}
-                onSalesValueChange={(salesValue) =>
-                  setForm((current) => ({ ...current, salesValue }))
-                }
-                onCurrencyChange={(currency) =>
-                  setForm((current) => ({ ...current, currency }))
-                }
-              />
-            </div>
-            {mailRequest?.draft.knownFromMail ? (
-              <p className="sm:col-span-2 text-[13px] leading-relaxed text-carbon-blue/70">
-                From this mail: {mailRequest.draft.knownFromMail}
-              </p>
-            ) : null}
-            <div className="sm:col-span-2">
-              <OpportunityOfferingsPicker
-                selectedIds={form.offeringIds}
-                onChange={(offeringIds) =>
-                  setForm((current) => ({ ...current, offeringIds }))
-                }
-                disabled={saving}
-                required
-                label="Selected offerings"
-                helper="What we are selling — SmartAssist uses this to qualify and recommend next steps."
-                defaultOpen={form.offeringIds.length === 0}
-              />
-            </div>
-          </div>
-          {error ? <p className="mt-3 text-[13px] text-thermal-red">{error}</p> : null}
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              disabled={saving || !isValid}
-              onClick={() => void handleCreate()}
-              className="border border-upcycle-orange bg-upcycle-orange px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              {saving ? "Creating…" : "Create Opportunity"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCreateOpen(false);
-                setError(null);
-                setForm(EMPTY_FORM);
-                onMailDraftDismiss?.();
-              }}
-              className="px-3 py-1.5 text-xs font-semibold text-carbon-blue/55 hover:text-carbon-blue"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {createdDeal ? (
-        <div className="border border-upcycle-orange/20 bg-upcycle-orange/[0.04] p-4">
-          <p className="text-[13px] font-medium text-carbon-blue">
-            Opportunity created:{" "}
-            <DealLink dealId={createdDeal.id} className="text-upcycle-orange hover:underline">
-              {createdDeal.assetName}
-            </DealLink>
-          </p>
-          <p className="mt-1 text-[12px] text-carbon-blue/55">
-            {formatDealValue(createdDeal.currency, createdDeal.salesValue)}
-            {createdDeal.expectedCloseDate
-              ? ` · Decision target ${createdDeal.expectedCloseDate}`
-              : ""}
-            {` · ${formatOfferingLabels(createdDeal.offeringIds)}`}
-          </p>
-
-          {canManageStakeholders ? (
-            stakeholderOpen ? (
-              <div className="mt-4 border border-carbon-blue/10 bg-white p-3">
-                <p className="text-[12px] font-semibold text-carbon-blue">
-                  Add stakeholder from {company.Title}
-                </p>
-                {suggestedContacts.length > 0 ? (
-                  <div className="mt-3">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
-                      Suggested contacts
-                    </p>
-                    <ul className="mt-2 flex flex-col gap-1.5">
-                      {suggestedContacts.slice(0, 5).map((contact) => {
-                        const active = selectedContactId === contact.ContactID;
-                        return (
-                          <li key={contact.ContactID}>
-                            <button
-                              type="button"
-                              onClick={() => selectSuggestedContact(contact)}
-                              className={`w-full border px-3 py-2 text-left text-[13px] transition-colors ${
-                                active
-                                  ? "border-upcycle-orange/40 bg-upcycle-orange/10 text-carbon-blue"
-                                  : "border-carbon-blue/10 text-carbon-blue/75 hover:border-upcycle-orange/25"
-                              }`}
-                            >
-                              <span className="font-semibold">
-                                {getContactDisplayName(contact)}
-                              </span>
-                              {contact.JobTitle?.trim() || contact.Role?.trim() ? (
-                                <span className="mt-0.5 block text-[12px] text-carbon-blue/55">
-                                  {contact.JobTitle?.trim() || contact.Role?.trim()}
-                                </span>
-                              ) : null}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ) : (
-                  <p className="mt-2 text-[13px] text-carbon-blue/65">
-                    No contacts on this company yet. Add contacts first, then assign stakeholders.
-                  </p>
-                )}
-
-                {suggestedContacts.length > 5 ? (
-                  <label className="mt-3 block">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-carbon-blue/65">
-                      Or choose another contact
-                    </span>
-                    <select
-                      value={selectedContactId}
-                      onChange={(event) => {
-                        const contact = suggestedContacts.find(
-                          (entry) => entry.ContactID === event.target.value,
-                        );
-                        if (contact) selectSuggestedContact(contact);
-                        else setSelectedContactId(event.target.value);
-                      }}
-                      className="mt-1 w-full border border-carbon-blue/15 bg-white px-3 py-2 text-[13px] text-carbon-blue"
-                    >
-                      <option value="">Select contact…</option>
-                      {suggestedContacts.map((contact) => (
-                        <option key={contact.ContactID} value={contact.ContactID}>
-                          {formatSuggestedContactLabel(contact)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-
-                <div className="mt-3">
-                  <StakeholderRoleSelect
-                    value={stakeholderRole}
-                    extraRoles={extraRoles}
-                    onChange={setStakeholderRole}
-                    disabled={savingStakeholder}
-                  />
-                </div>
-
-                {selectedContact ? (
-                  <p className="mt-2 text-[12px] text-carbon-blue/55">
-                    Suggested role from title: {suggestOpportunityRoleForContact(selectedContact)}
-                  </p>
-                ) : null}
-
-                {error ? <p className="mt-2 text-[13px] text-thermal-red">{error}</p> : null}
-
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={
-                      savingStakeholder ||
-                      !selectedContactId ||
-                      !resolvedRole ||
-                      suggestedContacts.length === 0
-                    }
-                    onClick={() => void handleAddStakeholder()}
-                    className="border border-upcycle-orange bg-upcycle-orange px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                  >
-                    {savingStakeholder ? "Adding…" : "Add Stakeholder"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStakeholderOpen(false);
-                      setCreatedDeal(null);
-                    }}
-                    className="px-3 py-1.5 text-xs font-semibold text-carbon-blue/55 hover:text-carbon-blue"
-                  >
-                    Done
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStakeholderOpen(true)}
-                  className="inline-flex items-center gap-1.5 border border-carbon-blue/12 px-3 py-1.5 text-[12px] font-semibold text-carbon-blue/65 transition-colors hover:border-upcycle-orange/30 hover:text-upcycle-orange"
-                >
-                  <SmartCRMIcon name="add" size="xs" />
-                  Add Stakeholder
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreatedDeal(null)}
-                  className="px-3 py-1.5 text-[12px] font-semibold text-carbon-blue/65 hover:text-carbon-blue"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )
-          ) : (
-            <button
-              type="button"
-              onClick={() => setCreatedDeal(null)}
-              className="mt-3 px-3 py-1.5 text-[12px] font-semibold text-carbon-blue/65 hover:text-carbon-blue"
-            >
-              Dismiss
-            </button>
-          )}
-        </div>
-      ) : null}
+      {!presentCreateAsModal ? createFlow : null}
+      {createModal}
     </div>
   );
 }

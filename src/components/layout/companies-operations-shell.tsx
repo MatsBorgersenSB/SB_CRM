@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { BulkImportPanel } from "@/components/companies/bulk-import-panel";
 import { CompaniesActionBar } from "@/components/companies/companies-action-bar";
 import { CompaniesColumnsControl } from "@/components/companies/companies-columns-control";
@@ -44,7 +44,11 @@ import {
   type CompanyAttentionFilter,
   type CompanyOperationsFilter,
 } from "@/lib/company-operations-data";
-import { canReassignCompanyOwner, filterCompaniesForUser } from "@/lib/permissions";
+import {
+  canCreateCompany,
+  canReassignCompanyOwner,
+  filterCompaniesForUser,
+} from "@/lib/permissions";
 import { syncCompanyRecord } from "@/lib/sync-company";
 import type { CorrespondenceByCompanyId } from "@/lib/company-correspondence";
 import type { Activity } from "@/types/activity";
@@ -82,6 +86,18 @@ const DEFAULT_FILTERS: WorkspaceFilterValues = {
   health: "all",
 };
 
+function createToolFromSearchParam(value: string | null): CompaniesWorkspaceTool {
+  const key = value?.trim().toLowerCase() ?? "";
+  if (key === "company" || key === "new-company" || key === "1" || key === "true") {
+    return "new-company";
+  }
+  if (key === "quick-import") return "quick-import";
+  if (key === "website-discovery") return "website-discovery";
+  if (key === "spreadsheet-import") return "spreadsheet-import";
+  if (key === "bulk-import") return "bulk-import";
+  return null;
+}
+
 export function CompaniesOperationsShell({
   companies,
   pipelines,
@@ -91,6 +107,7 @@ export function CompaniesOperationsShell({
   assignableUsers = [],
 }: CompaniesOperationsShellProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const [companyRows, setCompanyRows] = useState(companies);
   const [prevCompanies, setPrevCompanies] = useState(companies);
@@ -100,6 +117,22 @@ export function CompaniesOperationsShell({
   const [activeTool, setActiveTool] = useState<CompaniesWorkspaceTool>(null);
   const closeActiveTool = useCallback(() => setActiveTool(null), []);
   useEscapeKey(Boolean(activeTool), closeActiveTool);
+
+  // Deep link: /companies?create=company (also accepts legacy ?tools=1)
+  useEffect(() => {
+    const fromCreate = createToolFromSearchParam(searchParams.get("create"));
+    const fromTools =
+      searchParams.get("tools") === "1" ? ("new-company" as const) : null;
+    const next = fromCreate ?? fromTools;
+    if (!next) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot deep link into create tool
+    setActiveTool(next);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("create");
+    params.delete("tools");
+    const qs = params.toString();
+    router.replace(qs ? `/companies?${qs}` : "/companies", { scroll: false });
+  }, [searchParams, router]);
   const [savingOwnerId, setSavingOwnerId] = useState<string | null>(null);
   const [ownerError, setOwnerError] = useState<string | null>(null);
   const [ownerNotice, setOwnerNotice] = useState<string | null>(null);
@@ -414,6 +447,7 @@ export function CompaniesOperationsShell({
               columnVisibility={columnVisibility}
               assignableUsers={assignableUsers}
               canReassignOwner={canReassignCompanyOwner(user.role)}
+              canManage={canCreateCompany(user.role)}
               savingOwnerId={savingOwnerId}
               onOwnerChange={handleOwnerChange}
             />
