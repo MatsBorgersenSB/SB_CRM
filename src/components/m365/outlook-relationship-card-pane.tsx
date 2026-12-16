@@ -73,7 +73,11 @@ export function OutlookRelationshipCardPane() {
         </p>
         <p className="mt-2 text-sm font-semibold text-carbon-blue">No relationship context</p>
         <p className="mt-1 text-[12px] leading-relaxed text-carbon-blue/50">{state.message}</p>
-        {needsConsent ? <OutlookGraphConsentStrip onConnected={() => reload()} /> : null}
+        {needsConsent ? (
+          <div className="mt-4">
+            <OutlookGraphConsentStrip onConnected={() => reload()} />
+          </div>
+        ) : null}
         <button
           type="button"
           onClick={() => reload()}

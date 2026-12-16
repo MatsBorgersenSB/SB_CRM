@@ -7,6 +7,7 @@ import { whenOfficeReady } from "@/lib/outlook-office";
 import { resolvePublicAppOrigin } from "@/lib/smartcrm-origin";
 import { buildOutlookReadDeeplink } from "@/lib/m365/outlook-deeplink";
 import {
+  coerceOutlookSmtpAddress,
   isMailboxOwnerEmail,
   isUsableCounterpartyEmail,
   pickOutlookCounterparty,
@@ -156,8 +157,15 @@ export async function resolveOutlookSenderDetails(): Promise<OutlookSenderDetail
       return { email: picked.email, displayName: picked.displayName ?? "" };
     }
 
+    // Office.js sometimes withholds From SMTP (or Sent Items To) on the open
+    // item. EWS/Graph enrichment runs inside resolveOutlookSelectedMessageSeeds.
     const selectedSeeds = await resolveOutlookSelectedMessageSeeds();
-    return pickBestCounterpartyFromSeeds(selectedSeeds, selfEmails);
+    const fromSeeds = pickBestCounterpartyFromSeeds(selectedSeeds, selfEmails);
+    if (fromSeeds) return fromSeeds;
+
+    // Last resort: display-name-only From is useless; keep empty so the pane
+    // can offer Microsoft 365 consent when enrichment needed it.
+    return null;
   } catch {
     return null;
   }
@@ -270,12 +278,15 @@ function readAppointmentItemId(item: Office.MailboxItem): Promise<string> {
 }
 
 function mapEmailAddressDetails(
-  entries: Array<{ emailAddress?: string; displayName?: string }> | null | undefined,
+  entries:
+    | Array<{ emailAddress?: string; address?: string; displayName?: string }>
+    | null
+    | undefined,
 ): OutlookComposeRecipient[] {
   if (!entries?.length) return [];
   return entries
     .map((entry) => ({
-      email: entry.emailAddress?.trim().toLowerCase() ?? "",
+      email: coerceOutlookSmtpAddress(entry.emailAddress || entry.address),
       displayName: entry.displayName?.trim() ?? "",
     }))
     .filter((entry) => Boolean(entry.email));
@@ -290,10 +301,17 @@ function readSingleEmailAddressAsync(
 ): Promise<OutlookComposeRecipient | null> {
   if (!source || typeof source !== "object") return Promise.resolve(null);
 
-  const direct = source as { emailAddress?: string; displayName?: string };
-  if (typeof direct.emailAddress === "string" && direct.emailAddress.trim()) {
+  const direct = source as {
+    emailAddress?: string;
+    address?: string;
+    displayName?: string;
+  };
+  const directEmail = coerceOutlookSmtpAddress(
+    direct.emailAddress || direct.address,
+  );
+  if (directEmail) {
     return Promise.resolve({
-      email: direct.emailAddress.trim().toLowerCase(),
+      email: directEmail,
       displayName: direct.displayName?.trim() ?? "",
     });
   }
@@ -301,7 +319,11 @@ function readSingleEmailAddressAsync(
   const withGetAsync = source as {
     getAsync?: (
       callback: (
-        result: Office.AsyncResult<{ emailAddress?: string; displayName?: string }>,
+        result: Office.AsyncResult<{
+          emailAddress?: string;
+          address?: string;
+          displayName?: string;
+        }>,
       ) => void,
     ) => void;
   };
@@ -312,11 +334,13 @@ function readSingleEmailAddressAsync(
   return new Promise((resolve) => {
     try {
       withGetAsync.getAsync!((result) => {
-        if (!isOfficeAsyncSuccess(result.status) || !result.value?.emailAddress) {
+        if (!isOfficeAsyncSuccess(result.status) || !result.value) {
           resolve(null);
           return;
         }
-        const email = result.value.emailAddress.trim().toLowerCase();
+        const email = coerceOutlookSmtpAddress(
+          result.value.emailAddress || result.value.address,
+        );
         if (!email) {
           resolve(null);
           return;
@@ -824,6 +848,16 @@ function seedIsUsable(seed: OutlookOpenMessageSeed): boolean {
   );
 }
 
+/** True when EWS/Graph should fill sender or To — including Sent Items with empty recipients. */
+function seedNeedsCounterpartyEnrichment(
+  seed: OutlookOpenMessageSeed,
+  selfEmails: readonly string[],
+): boolean {
+  if (!seed.externalMessageId.trim()) return false;
+  if (!seedIsUsable(seed)) return true;
+  return pickBestCounterpartyFromSeeds([seed], selfEmails) == null;
+}
+
 function sameMailboxItemId(mailbox: Office.Mailbox, a: string, b: string): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
@@ -903,7 +937,7 @@ function firstMailboxAddress(parent: Element | null): { email: string; name: str
   let name = "";
   for (const node of Array.from(parent.getElementsByTagName("*"))) {
     if (!email && node.localName === "EmailAddress") {
-      email = node.textContent?.trim().toLowerCase() || "";
+      email = coerceOutlookSmtpAddress(node.textContent);
     }
     if (!name && node.localName === "Name") name = node.textContent?.trim() || "";
     if (email && name) break;
@@ -917,8 +951,8 @@ function recipientEmailsFrom(parent: Element, listName: string): string[] {
   const emails: string[] = [];
   for (const node of Array.from(list.getElementsByTagName("*"))) {
     if (node.localName !== "EmailAddress") continue;
-    const email = node.textContent?.trim().toLowerCase() || "";
-    if (email.includes("@")) emails.push(email);
+    const email = coerceOutlookSmtpAddress(node.textContent);
+    if (email) emails.push(email);
   }
   return emails;
 }
@@ -989,8 +1023,8 @@ function seedFromEwsMessage(
 async function enrichSeedsFromEws(
   mailbox: Office.Mailbox,
   seeds: OutlookOpenMessageSeed[],
+  pending: OutlookOpenMessageSeed[],
 ): Promise<OutlookOpenMessageSeed[]> {
-  const pending = seeds.filter((seed) => !seedIsUsable(seed));
   const itemIds = pending
     .map((seed) =>
       convertToEwsId(mailbox, seed.alternateItemId?.trim() || seed.externalMessageId.trim()),
@@ -1076,16 +1110,17 @@ async function enrichSeedsFromEws(
 
 async function enrichSeedsFromGraph(
   seeds: OutlookOpenMessageSeed[],
+  pending: OutlookOpenMessageSeed[],
 ): Promise<OutlookOpenMessageSeed[]> {
-  const pending = seeds.filter((seed) => !seedIsUsable(seed) && seed.externalMessageId.trim());
-  if (pending.length === 0 || typeof fetch !== "function") return seeds;
+  const hydrate = pending.filter((seed) => seed.externalMessageId.trim());
+  if (hydrate.length === 0 || typeof fetch !== "function") return seeds;
   try {
     const response = await fetch("/api/m365/outlook/selected-messages", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        items: pending.map((seed) => ({
+        items: hydrate.map((seed) => ({
           itemId: seed.externalMessageId,
           alternateItemId: seed.alternateItemId,
           internetMessageId: seed.internetMessageId,
@@ -1116,11 +1151,16 @@ async function enrichSeedsFromGraph(
 async function enrichIncompleteSeeds(
   mailbox: Office.Mailbox,
   seeds: OutlookOpenMessageSeed[],
+  selfEmails: readonly string[] = mailboxSelfEmails(mailbox),
 ): Promise<OutlookOpenMessageSeed[]> {
-  if (seeds.every(seedIsUsable)) return seeds;
-  const fromEws = await enrichSeedsFromEws(mailbox, seeds);
-  if (fromEws.every(seedIsUsable)) return fromEws;
-  return enrichSeedsFromGraph(fromEws);
+  const pending = seeds.filter((seed) => seedNeedsCounterpartyEnrichment(seed, selfEmails));
+  if (pending.length === 0) return seeds;
+  const fromEws = await enrichSeedsFromEws(mailbox, seeds, pending);
+  const stillPending = fromEws.filter((seed) =>
+    seedNeedsCounterpartyEnrichment(seed, selfEmails),
+  );
+  if (stillPending.length === 0) return fromEws;
+  return enrichSeedsFromGraph(fromEws, stillPending);
 }
 
 async function seedFromLoadedItem(
@@ -1366,8 +1406,18 @@ async function resolveSelectedSeedsNow(
   cacheKey: string,
   options?: { preferOutbound?: boolean; primaryRecipientEmail?: string },
 ): Promise<OutlookOpenMessageSeed[]> {
+  const selfEmails = mailboxSelfEmails(mailbox);
   const remember = (seeds: OutlookOpenMessageSeed[]) => {
-    selectedSeedCache = { key: cacheKey, seeds };
+    // Never cache seeds that still lack a usable counterparty — otherwise
+    // Connect Microsoft 365 / Try again keeps replaying the empty result.
+    const cacheable =
+      seeds.length > 0 &&
+      seeds.every((seed) => !seedNeedsCounterpartyEnrichment(seed, selfEmails));
+    if (cacheable) {
+      selectedSeedCache = { key: cacheKey, seeds };
+    } else if (selectedSeedCache?.key === cacheKey) {
+      selectedSeedCache = null;
+    }
     return seeds;
   };
 
@@ -1384,8 +1434,12 @@ async function resolveSelectedSeedsNow(
       });
       if (seed) seeds.push(seed);
     }
-    let enriched = await enrichIncompleteSeeds(mailbox, seeds);
-    if (!enriched.some(seedIsUsable) && canLoadItemById(mailbox) && selected[0]?.itemId) {
+    let enriched = await enrichIncompleteSeeds(mailbox, seeds, selfEmails);
+    if (
+      !enriched.some((seed) => !seedNeedsCounterpartyEnrichment(seed, selfEmails)) &&
+      canLoadItemById(mailbox) &&
+      selected[0]?.itemId
+    ) {
       const loaded = await loadMailboxItemById(mailbox, selected[0].itemId);
       if (loaded) {
         try {
@@ -1400,6 +1454,7 @@ async function resolveSelectedSeedsNow(
             enriched = enriched.map((seed, index) =>
               index === 0 ? mergeOutlookSeed(seed, recovered) : seed,
             );
+            enriched = await enrichIncompleteSeeds(mailbox, enriched, selfEmails);
           }
         } finally {
           await unloadMailboxItem(loaded);
@@ -1408,17 +1463,23 @@ async function resolveSelectedSeedsNow(
     }
     const withIds = enriched.filter((seed) => seed.externalMessageId.trim());
     if (withIds.length === 0) return [];
-    if (withIds.every(seedIsUsable)) return remember(withIds);
-    return withIds;
+    return remember(withIds);
   }
 
   if (selected.length === 1) {
     const seed = await seedForSelectedRow(mailbox, office, selected[0]!, openItemId, options);
-    if (seed && seedIsUsable(seed)) return remember([seed]);
+    if (seed) {
+      const enriched = await enrichIncompleteSeeds(mailbox, [seed], selfEmails);
+      if (enriched.some((row) => row.externalMessageId.trim())) {
+        return remember(enriched.filter((row) => row.externalMessageId.trim()));
+      }
+    }
   }
 
   const open = await seedFromOpenMailboxItem(office, options);
-  return remember(open ? [open] : []);
+  if (!open) return remember([]);
+  const enrichedOpen = await enrichIncompleteSeeds(mailbox, [open], selfEmails);
+  return remember(enrichedOpen.filter((row) => row.externalMessageId.trim()));
 }
 
 type MailboxSelectionEvents = {

@@ -4,6 +4,7 @@
  */
 
 import { extractEmailDomain, isInternalEmail } from "@/lib/domain-rules";
+import { extractNormalizedEmails } from "@/lib/mail-creation-helpers";
 
 export type OutlookParty = {
   email: string;
@@ -12,6 +13,26 @@ export type OutlookParty = {
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+/**
+ * Coerce Office.js / host email fields into a single SMTP address.
+ * Hosts sometimes return `"Name" <smtp@domain>`, `address` instead of
+ * `emailAddress`, or legacy Exchange DNs without `@` — those must not
+ * reach the relationship-card query as a fake counterparty.
+ */
+export function coerceOutlookSmtpAddress(
+  raw: string | null | undefined,
+): string {
+  if (!raw || typeof raw !== "string") return "";
+  const extracted = extractNormalizedEmails(raw);
+  if (extracted[0]) return extracted[0];
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.includes("@") && !trimmed.includes("/")) {
+    const bare = trimmed.replace(/^["'<]+|["'>]+$/g, "").trim();
+    if (bare.includes("@") && !bare.includes(" ")) return bare;
+  }
+  return "";
 }
 
 function localPart(email: string): string {

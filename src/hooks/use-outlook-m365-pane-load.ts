@@ -138,14 +138,17 @@ export function useOutlookM365PaneLoad<T extends { kind: string }>({
 
       if (emails.length === 0) {
         const selected = await resolveOutlookSelectedMessageSeeds().catch(() => []);
+        const needsConsent = outlookSelectionNeedsMicrosoftConsent();
         safeSetState({
           status: "empty",
           message:
             selected.length > 1
-              ? outlookSelectionNeedsMicrosoftConsent()
+              ? needsConsent
                 ? `${selected.length} mails are selected. Connect Microsoft 365 so SmartCRM can read who they are from, then save them.`
                 : `${selected.length} mails are selected. SmartCRM could not read who they are from yet.`
-              : emptyMessage,
+              : needsConsent
+                ? "Connect Microsoft 365 so SmartCRM can read who this mail is from. Signing-service mail (Adobe Sign) is skipped."
+                : emptyMessage,
         });
         return;
       }
