@@ -69,7 +69,7 @@ import type { OpportunityUnderstandingCapture } from "@/types/opportunity-unders
 export function OpportunityMissionControl({
   view: requestedView,
   onViewChange,
-  actionTab,
+  actionTab: _actionTab,
   onActionTabChange,
   actionCounts,
   activitiesContent,
@@ -344,7 +344,7 @@ export function OpportunityMissionControl({
         ) : null}
 
         {view === "understanding" ? (
-          <div className="flex flex-col gap-10">
+          <div id="findings" className="flex flex-col gap-10 scroll-mt-24">
             <OpportunityUnderstandingCapturePanel
               pipeline={pipeline}
               focusFieldId={focusFieldId}
@@ -381,45 +381,8 @@ export function OpportunityMissionControl({
 
         {view === "work" ? (
           <div className="flex flex-col gap-10 pt-1">
-            <nav
-              aria-label="Work sections"
-              className="flex flex-wrap gap-2 text-[12px] font-semibold text-slate-500"
-            >
-              {(
-                [
-                  ["activities", "Activities"],
-                  ["emails", "Emails"],
-                  ["meetings", "Meetings"],
-                  ["documents", "Documents"],
-                ] as const
-              ).map(([id, label]) => (
-                <a
-                  key={id}
-                  href={`#${id}`}
-                  className={
-                    actionTab === id
-                      ? "text-upcycle-orange"
-                      : "hover:text-slate-800 dark:hover:text-slate-200"
-                  }
-                  onClick={(event) => {
-                    event.preventDefault();
-                    onActionTabChange(id);
-                    document.getElementById(id)?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    });
-                  }}
-                >
-                  {label}
-                  {id === "documents" && (actionCounts?.documents ?? 0) > 0
-                    ? ` (${actionCounts?.documents})`
-                    : null}
-                </a>
-              ))}
-            </nav>
-
             <section id="activities" className="scroll-mt-24">
-              <h3 className={`${EDITORIAL_LABEL} mb-3`}>Activities</h3>
+              <h3 className={`${EDITORIAL_LABEL} mb-3`}>Tasks</h3>
               {activitiesContent}
             </section>
 
@@ -562,8 +525,8 @@ function OverviewPanel({
         {queryPackSlot}
 
         {stakeholdersOverview ? (
-          <section>
-            <p className={`${EDITORIAL_LABEL} mb-1`}>Stakeholders</p>
+          <section id="stakeholders" className="scroll-mt-24">
+            <p className={`${EDITORIAL_LABEL} mb-1`}>People</p>
             <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
               You decide who is on this deal — SmartAssist only suggests.
             </p>
@@ -655,8 +618,11 @@ function OverviewPanel({
       {queryPackSlot}
 
       {stakeholdersOverview ? (
-        <section className="border-t border-slate-200/80 pt-8 dark:border-slate-800">
-          <p className={`${EDITORIAL_LABEL} mb-1`}>Stakeholders</p>
+        <section
+          id="stakeholders"
+          className="scroll-mt-24 border-t border-slate-200/80 pt-8 dark:border-slate-800"
+        >
+          <p className={`${EDITORIAL_LABEL} mb-1`}>People</p>
           <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
             You decide who is on this deal — SmartAssist only suggests.
           </p>

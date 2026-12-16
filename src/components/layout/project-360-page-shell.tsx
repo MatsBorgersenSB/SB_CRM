@@ -7,6 +7,11 @@ import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { Project360LivingWorkspace } from "@/components/project/project-360-living-workspace";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { WorkspaceMain } from "@/components/ui/workspace-main";
+import {
+  WorkspaceSectionNav,
+  type WorkspaceSectionNavItem,
+} from "@/components/ui/workspace-section-nav";
+import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 import { useAuth } from "@/context/auth-context";
 import {
   canAssignProjectOwner,
@@ -66,6 +71,7 @@ export function Project360PageShell({
   const { user } = useAuth();
   const [currentProject, setCurrentProject] = useState(project);
   const [currentCompanies, setCurrentCompanies] = useState(companies);
+  const [navSections, setNavSections] = useState<WorkspaceSectionNavItem[]>([]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sync server-rendered project prop into local state
@@ -245,16 +251,30 @@ export function Project360PageShell({
 
   return (
     <WorkspaceChrome>
-      <header className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 backdrop-blur-sm">
-        <div className="min-w-0 truncate text-[12px] text-carbon-blue/50">
+      <header className="sticky top-0 z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 py-1.5 backdrop-blur-sm lg:h-11 lg:flex-nowrap lg:py-0">
+        <div className="order-1 min-w-0 shrink truncate text-[12px] text-carbon-blue/55">
           <Link
             href="/projects"
-            className="font-medium text-carbon-blue/65 transition-colors hover:text-upcycle-orange"
+            className="font-semibold text-carbon-blue/65 hover:text-upcycle-orange"
           >
             Projects
           </Link>
+          <span className="text-carbon-blue/25"> / </span>
+          <button
+            type="button"
+            onClick={() => jumpToWorkspaceSection("top")}
+            title="Scroll to top (G then 0)"
+            className="cursor-pointer font-semibold text-carbon-blue transition-colors hover:text-upcycle-orange"
+          >
+            {resolvedProject.name}
+          </button>
         </div>
-        <RoleSwitcher companies={currentCompanies} />
+        <div className="order-3 flex w-full min-w-0 justify-start lg:order-2 lg:w-auto lg:flex-1 lg:justify-center">
+          <WorkspaceSectionNav items={navSections} ariaLabel="Project sections" />
+        </div>
+        <div className="order-2 shrink-0 lg:order-3">
+          <RoleSwitcher companies={currentCompanies} />
+        </div>
       </header>
 
       <WorkspaceMain>
@@ -272,6 +292,7 @@ export function Project360PageShell({
           onUnderstandingChange={persistUnderstanding}
           standardBioUsers={standardBioUserOptions}
           relationshipsReadOnly={!canManageProjectStakeholders(user.role)}
+          onNavSectionsChange={setNavSections}
         />
       </WorkspaceMain>
     </WorkspaceChrome>

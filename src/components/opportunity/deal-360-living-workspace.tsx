@@ -36,6 +36,8 @@ import { DealStakeholdersTable } from "@/components/opportunity/deal-stakeholder
 import { OpportunityWorkspaceHeader } from "@/components/opportunity/opportunity-workspace-header";
 import { OpportunityMissionControl } from "@/components/opportunity/opportunity-mission-control";
 import { WorkspaceStack } from "@/components/ui/workspace-main";
+import type { WorkspaceSectionNavItem } from "@/components/ui/workspace-section-nav";
+import { useWorkspaceSectionViewJump } from "@/hooks/use-workspace-section-view-jump";
 import type {
   OpportunityUnderstandingCapture,
   UnderstandingFieldId,
@@ -43,7 +45,17 @@ import type {
 import type { OpportunityDiscoveryQuestionItem } from "@/lib/opportunity-workspace-intelligence";
 import type { SourceFinding } from "@/lib/source-findings";
 import { AUTH_ROLE_HEADER } from "@/lib/api-auth";
+import { resolveSalesMotion } from "@/lib/sales-motion";
 import type { QueryPackRosterCompany } from "@/components/opportunity/query-pack-panel";
+
+const OPPORTUNITY_SECTION_VIEWS = {
+  activities: "work",
+  emails: "work",
+  meetings: "work",
+  documents: "work",
+  stakeholders: "overview",
+  findings: "understanding",
+} as const satisfies Record<string, OpportunityMissionControlView>;
 
 const LEGACY_HASH_TO_ACTION: Record<string, OpportunityActionTab> = {
   activities: "activities",
@@ -87,6 +99,7 @@ export function Deal360LivingWorkspace({
   role,
   onPipelinePatch,
   onOpportunityDelete,
+  onNavSectionsChange,
 }: {
   pipeline: PipelineRow;
   companies: Company[];
@@ -104,6 +117,7 @@ export function Deal360LivingWorkspace({
   role: UserRole;
   onPipelinePatch?: (patch: Partial<PipelineRow>) => Promise<void>;
   onOpportunityDelete?: () => Promise<void>;
+  onNavSectionsChange?: (sections: WorkspaceSectionNavItem[]) => void;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -158,6 +172,12 @@ export function Deal360LivingWorkspace({
     },
     [pipeline.id, router],
   );
+
+  useWorkspaceSectionViewJump({
+    missionView,
+    setMissionView,
+    sectionViews: OPPORTUNITY_SECTION_VIEWS,
+  });
 
   useEffect(() => {
     if (missionView !== "work") return;
@@ -428,6 +448,56 @@ export function Deal360LivingWorkspace({
     ),
     [dealTeam, companies, pipeline.id, pipeline.offeringIds, activities],
   );
+
+  const isProductSale = resolveSalesMotion(pipeline).motion === "product";
+
+  const navSections = useMemo<WorkspaceSectionNavItem[]>(() => {
+    const items: WorkspaceSectionNavItem[] = [
+      {
+        id: "activities",
+        label: "Tasks",
+        count: actionCounts.activities,
+        shortcut: "T",
+        ensureView: "work",
+      },
+      {
+        id: "stakeholders",
+        label: "People",
+        count: dealTeam.team.length,
+        shortcut: "P",
+        ensureView: "overview",
+      },
+      { id: "emails", label: "Outlook", shortcut: "O", ensureView: "work" },
+      { id: "meetings", label: "Meetings", shortcut: "M", ensureView: "work" },
+      {
+        id: "documents",
+        label: "Documents",
+        count: actionCounts.documents,
+        shortcut: "D",
+        ensureView: "work",
+      },
+    ];
+    if (!isProductSale) {
+      items.push({
+        id: "findings",
+        label: "Findings",
+        count: pipeline.understanding?.findings?.length,
+        shortcut: "F",
+        ensureView: "understanding",
+      });
+    }
+    return items;
+  }, [
+    actionCounts.activities,
+    actionCounts.documents,
+    dealTeam.team.length,
+    isProductSale,
+    pipeline.understanding?.findings?.length,
+  ]);
+
+  useEffect(() => {
+    onNavSectionsChange?.(navSections);
+  }, [navSections, onNavSectionsChange]);
 
   return (
     <WorkspaceStack className="gap-5 xl:gap-6">

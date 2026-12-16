@@ -49,6 +49,8 @@ import { ProjectStakeholderIntelligencePanel } from "@/components/project/projec
 import { ProjectStakeholdersRosterPanel } from "@/components/project/project-stakeholders-roster-panel";
 import { ProjectWorkspaceHeader } from "@/components/project/project-workspace-header";
 import { WorkspaceStack } from "@/components/ui/workspace-main";
+import type { WorkspaceSectionNavItem } from "@/components/ui/workspace-section-nav";
+import { useWorkspaceSectionViewJump } from "@/hooks/use-workspace-section-view-jump";
 import { getActivitiesForProject } from "@/lib/activity-utils";
 import {
   getProjectRelatedOrganizations,
@@ -59,6 +61,15 @@ import {
   partitionProjectActivities,
 } from "@/lib/project-workspace-intelligence";
 import { workspaceDocumentsContextFromProject } from "@/lib/workspace-documents-data";
+
+const PROJECT_SECTION_VIEWS = {
+  activities: "work",
+  emails: "work",
+  documents: "work",
+  organizations: "work",
+  stakeholders: "work",
+  findings: "understanding",
+} as const satisfies Record<string, ProjectMissionControlView>;
 
 const LEGACY_HASH_TO_ACTION: Record<string, ProjectActionTab> = {
   questions: "questions",
@@ -108,6 +119,7 @@ export function Project360LivingWorkspace({
   onUnderstandingChange,
   standardBioUsers,
   relationshipsReadOnly = false,
+  onNavSectionsChange,
 }: {
   project: Project;
   companies: Company[];
@@ -125,6 +137,7 @@ export function Project360LivingWorkspace({
   onUnderstandingChange?: (understanding: OpportunityUnderstandingCapture) => Promise<void>;
   standardBioUsers: SharePointPerson[];
   relationshipsReadOnly?: boolean;
+  onNavSectionsChange?: (sections: WorkspaceSectionNavItem[]) => void;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -185,6 +198,12 @@ export function Project360LivingWorkspace({
     },
     [project.id, router],
   );
+
+  useWorkspaceSectionViewJump({
+    missionView,
+    setMissionView,
+    sectionViews: PROJECT_SECTION_VIEWS,
+  });
 
   useEffect(() => {
     const hash = window.location.hash.replace(/^#/, "");
@@ -539,6 +558,57 @@ export function Project360LivingWorkspace({
       setMissionView,
     ],
   );
+
+  const navSections = useMemo<WorkspaceSectionNavItem[]>(() => {
+    return [
+      {
+        id: "activities",
+        label: "Tasks",
+        count: actionCounts.activities,
+        shortcut: "T",
+        ensureView: "work",
+      },
+      { id: "emails", label: "Outlook", shortcut: "O", ensureView: "work" },
+      {
+        id: "documents",
+        label: "Documents",
+        count: actionCounts.documents,
+        shortcut: "D",
+        ensureView: "work",
+      },
+      {
+        id: "organizations",
+        label: "Organizations",
+        count: organizations.length,
+        shortcut: "N",
+        ensureView: "work",
+      },
+      {
+        id: "stakeholders",
+        label: "People",
+        count: stakeholders.length,
+        shortcut: "P",
+        ensureView: "work",
+      },
+      {
+        id: "findings",
+        label: "Findings",
+        count: effectiveUnderstanding.findings?.length,
+        shortcut: "F",
+        ensureView: "understanding",
+      },
+    ];
+  }, [
+    actionCounts.activities,
+    actionCounts.documents,
+    organizations.length,
+    stakeholders.length,
+    effectiveUnderstanding.findings?.length,
+  ]);
+
+  useEffect(() => {
+    onNavSectionsChange?.(navSections);
+  }, [navSections, onNavSectionsChange]);
 
   return (
     <WorkspaceStack className="gap-10 xl:gap-12">

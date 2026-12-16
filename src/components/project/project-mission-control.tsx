@@ -52,7 +52,7 @@ import type { OpportunityUnderstandingCapture } from "@/types/opportunity-unders
 export function ProjectMissionControl({
   view,
   onViewChange,
-  actionTab,
+  actionTab: _actionTab,
   onActionTabChange,
   actionCounts,
   actionContent,
@@ -305,7 +305,10 @@ export function ProjectMissionControl({
         ) : null}
 
         {view === "understanding" ? (
-          <div className={`${EDITORIAL_CONTENT} flex flex-col gap-10`}>
+          <div
+            id="findings"
+            className={`${EDITORIAL_CONTENT} flex flex-col gap-10 scroll-mt-24`}
+          >
             {developmentBrief ? (
               <OpportunityDealBriefHero
                 brief={developmentBrief}
@@ -400,40 +403,6 @@ export function ProjectMissionControl({
 
         {view === "work" ? (
           <div className="flex flex-col gap-8 pt-1">
-            <nav
-              aria-label="Work sections"
-              className="flex flex-wrap gap-2 text-[12px] font-semibold text-carbon-blue/55"
-            >
-              {(
-                [
-                  ["activities", "Activities"],
-                  ["emails", "Emails"],
-                  ["documents", "Documents"],
-                  ["organizations", "Organizations"],
-                  ["stakeholders", "Stakeholders"],
-                ] as const
-              ).map(([id, label]) => (
-                <a
-                  key={id}
-                  href={`#${id}`}
-                  className={
-                    actionTab === id ? "text-upcycle-orange" : "hover:text-carbon-blue"
-                  }
-                  onClick={(event) => {
-                    event.preventDefault();
-                    if (id !== "emails") {
-                      onActionTabChange(id);
-                    }
-                    document.getElementById(id)?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    });
-                  }}
-                >
-                  {label}
-                </a>
-              ))}
-            </nav>
             <section id="emails" className="scroll-mt-24">
               <EmailIntelligence
                 projectId={project.id}

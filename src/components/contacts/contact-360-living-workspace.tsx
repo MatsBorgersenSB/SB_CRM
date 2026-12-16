@@ -56,6 +56,7 @@ import { ContactProjectRolesTable } from "@/components/project/contact-project-r
 import { WorkspaceStack } from "@/components/ui/workspace-main";
 import { WorkspaceNotice } from "@/components/ui/workspace-feedback";
 import { WorkspacePanel } from "@/components/ui/smartcrm-icon";
+import type { WorkspaceSectionNavItem } from "@/components/ui/workspace-section-nav";
 import { deal360Href, project360Href } from "@/types/relationship-navigation";
 import type { CompanyCorrespondenceEvidence } from "@/lib/company-correspondence";
 
@@ -88,6 +89,7 @@ export function Contact360LivingWorkspace({
   onPipelineUpdated,
   correspondence = null,
   assignableUsers = [],
+  onNavSectionsChange,
 }: {
   record: GlobalContactRecord;
   company: Company;
@@ -98,6 +100,7 @@ export function Contact360LivingWorkspace({
   attentionItems: AttentionItem[];
   outlookEvidence: OutlookEvidenceRecord[];
   correspondence?: CompanyCorrespondenceEvidence | null;
+  onNavSectionsChange?: (sections: WorkspaceSectionNavItem[]) => void;
   role: UserRole;
   lifecycleAction?: string | null;
   reconcileAction?: string | null;
@@ -362,6 +365,59 @@ export function Contact360LivingWorkspace({
   const extraAttentionItems = attentionItems.filter(
     (item) => item.ruleId !== "no_activity" && item.ruleId !== "no_recent_contact",
   );
+
+  const navSections = useMemo<WorkspaceSectionNavItem[]>(() => {
+    const items: WorkspaceSectionNavItem[] = [
+      { id: "activities", label: "Tasks", shortcut: "T" },
+      { id: "outlook", label: "Outlook", shortcut: "O" },
+    ];
+    if (showWorkPanels || linkedDeals.length > 0) {
+      items.push({
+        id: "opportunities",
+        label: "Opportunities",
+        count: linkedDeals.length,
+        shortcut: "U",
+      });
+    }
+    if (showWorkPanels || projectRoles.length > 0) {
+      items.push({
+        id: "projects",
+        label: "Projects",
+        count: projectRoles.length,
+        shortcut: "R",
+      });
+    }
+    if (extraAttentionItems.length > 0) {
+      items.push({
+        id: "attention",
+        label: "Attention",
+        count: extraAttentionItems.length,
+        dot: true,
+        shortcut: "A",
+      });
+    }
+    items.push({
+      id: "documents",
+      label: "Documents",
+      count: documentCount,
+      shortcut: "D",
+    });
+    if (showCareerTimeline) {
+      items.push({ id: "history", label: "History", shortcut: "H" });
+    }
+    return items;
+  }, [
+    showWorkPanels,
+    linkedDeals.length,
+    projectRoles.length,
+    extraAttentionItems.length,
+    documentCount,
+    showCareerTimeline,
+  ]);
+
+  useEffect(() => {
+    onNavSectionsChange?.(navSections);
+  }, [navSections, onNavSectionsChange]);
 
   return (
     <WorkspaceStack>

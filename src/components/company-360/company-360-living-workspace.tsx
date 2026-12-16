@@ -83,7 +83,7 @@ import {
   linkMailConversationToOpportunity,
   type MailOpportunityDraft,
 } from "@/lib/mail-opportunity-draft";
-import type { CompanySectionNavItem } from "@/components/company-360/company-section-nav";
+import type { WorkspaceSectionNavItem } from "@/components/ui/workspace-section-nav";
 import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 
 const subscribeNever = () => () => {};
@@ -150,7 +150,7 @@ export function Company360LivingWorkspace({
   smartDocs?: SmartDocLibraryRecord[];
   documentKnowledge?: CompanyDocumentKnowledgeState;
   assignableUsers?: StandardBioUserRecord[];
-  onNavSectionsChange?: (sections: CompanySectionNavItem[]) => void;
+  onNavSectionsChange?: (sections: WorkspaceSectionNavItem[]) => void;
 }) {
   const { company, header, pipelines: linkedPipelines } = snapshot;
   const identity = buildCompanyHeroIdentity(company);
@@ -500,8 +500,8 @@ export function Company360LivingWorkspace({
   const showFoldedLine = !linkedRevealed && projectsEmpty;
   const isCompetitorCompany = companyHasType(company, "Competitor");
 
-  const navSections = useMemo<CompanySectionNavItem[]>(() => {
-    const items: CompanySectionNavItem[] = [
+  const navSections = useMemo<WorkspaceSectionNavItem[]>(() => {
+    const items: WorkspaceSectionNavItem[] = [
       { id: "activities", label: "Tasks", shortcut: "T" },
       { id: "contacts", label: "People", count: company.contacts.length, shortcut: "P" },
       { id: "outlook", label: "Outlook", shortcut: "O" },

@@ -10,6 +10,11 @@ import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { Deal360LivingWorkspace } from "@/components/opportunity/deal-360-living-workspace";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { WorkspaceMain } from "@/components/ui/workspace-main";
+import {
+  WorkspaceSectionNav,
+  type WorkspaceSectionNavItem,
+} from "@/components/ui/workspace-section-nav";
+import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 import { useAuth } from "@/context/auth-context";
 import type { Company } from "@/types/company";
 import { syncPipelineRecord, deleteDealRecord } from "@/lib/sync-pipeline";
@@ -90,6 +95,7 @@ export function Deal360PageShell({
     // Non–client-lead: allow resolve from full portfolio if scope filter was empty
     (user.role === "client_lead" ? undefined : pipelines.find(matchDeal));
   const [pipeline, setPipeline] = useState(initialPipeline);
+  const [navSections, setNavSections] = useState<WorkspaceSectionNavItem[]>([]);
 
   useEffect(() => {
     if (!pipeline) return;
@@ -227,25 +233,35 @@ export function Deal360PageShell({
 
   return (
     <WorkspaceChrome>
-        <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between border-b border-border/60 bg-background/80 px-4 backdrop-blur-sm">
+        <header className="sticky top-0 z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 py-1.5 backdrop-blur-sm lg:h-11 lg:flex-nowrap lg:py-0">
           <nav
             aria-label="Breadcrumb"
-            className="min-w-0 truncate text-xs text-muted-foreground"
+            className="order-1 min-w-0 shrink truncate text-[12px] text-carbon-blue/55"
           >
             <Link
               href="/opportunities"
-              className="font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="font-semibold text-carbon-blue/65 hover:text-upcycle-orange"
             >
               Opportunities
             </Link>
-            <span aria-hidden className="mx-1.5 text-border">
-              /
+            <span aria-hidden className="text-carbon-blue/25">
+              {" / "}
             </span>
-            <span className="font-semibold text-foreground">
+            <button
+              type="button"
+              onClick={() => jumpToWorkspaceSection("top")}
+              title="Scroll to top (G then 0)"
+              className="cursor-pointer font-semibold text-carbon-blue transition-colors hover:text-upcycle-orange"
+            >
               {pipeline.assetName}
-            </span>
+            </button>
           </nav>
-          <RoleSwitcher companies={scopedCompanies} />
+          <div className="order-3 flex w-full min-w-0 justify-start lg:order-2 lg:w-auto lg:flex-1 lg:justify-center">
+            <WorkspaceSectionNav items={navSections} ariaLabel="Opportunity sections" />
+          </div>
+          <div className="order-2 shrink-0 lg:order-3">
+            <RoleSwitcher companies={scopedCompanies} />
+          </div>
         </header>
 
         <WorkspaceMain>
@@ -268,6 +284,7 @@ export function Deal360PageShell({
             onOpportunityDelete={
               canDeleteOpportunity(user.role) ? handleOpportunityDelete : undefined
             }
+            onNavSectionsChange={setNavSections}
           />
         </WorkspaceMain>
     </WorkspaceChrome>

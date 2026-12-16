@@ -6,9 +6,9 @@ import Link from "next/link";
 import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { Company360LivingWorkspace } from "@/components/company-360/company-360-living-workspace";
 import {
-  CompanySectionNav,
-  type CompanySectionNavItem,
-} from "@/components/company-360/company-section-nav";
+  WorkspaceSectionNav,
+  type WorkspaceSectionNavItem,
+} from "@/components/ui/workspace-section-nav";
 import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 import { recordWorkspaceVisit } from "@/lib/recent-workspace-visits";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
@@ -81,7 +81,7 @@ export function Company360Shell({
   const [company, setCompany] = useState(initialCompany);
   const [pipelineRows, setPipelineRows] = useState(pipelines);
   const [projectRows, setProjectRows] = useState(projects);
-  const [navSections, setNavSections] = useState<CompanySectionNavItem[]>([]);
+  const [navSections, setNavSections] = useState<WorkspaceSectionNavItem[]>([]);
 
   useWhenChanged([pipelines], () => setPipelineRows(pipelines), { runOnMount: false });
   useWhenChanged([projects], () => setProjectRows(projects), { runOnMount: false });
@@ -386,7 +386,7 @@ export function Company360Shell({
             </button>
           </div>
           <div className="order-3 flex w-full min-w-0 justify-start lg:order-2 lg:w-auto lg:flex-1 lg:justify-center">
-            <CompanySectionNav items={navSections} />
+            <WorkspaceSectionNav items={navSections} ariaLabel="Company sections" />
           </div>
           <div className="order-2 shrink-0 lg:order-3">
             <RoleSwitcher companies={visibleCompanies} />

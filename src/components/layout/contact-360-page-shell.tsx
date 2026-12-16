@@ -9,6 +9,11 @@ import { FormerEmployeeBadge } from "@/components/contacts/former-employee-badge
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { WorkspaceMain } from "@/components/ui/workspace-main";
+import {
+  WorkspaceSectionNav,
+  type WorkspaceSectionNavItem,
+} from "@/components/ui/workspace-section-nav";
+import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 import { useAuth } from "@/context/auth-context";
 import type { Company } from "@/lib/companies-data";
 import { isFormerEmployeeContact } from "@/lib/contact-lifecycle-engine";
@@ -65,6 +70,7 @@ export function Contact360PageShell({
   const [evidenceRows, setEvidenceRows] = useState(outlookEvidence);
   const [projectRows, setProjectRows] = useState(projects);
   const [pipelineRows, setPipelineRows] = useState(pipelines);
+  const [navSections, setNavSections] = useState<WorkspaceSectionNavItem[]>([]);
 
   // Rows follow the server data; reset local edits whenever fresh data arrives.
   useWhenChanged([companies], () => setCompanyRows(companies), { runOnMount: false });
@@ -263,13 +269,20 @@ export function Contact360PageShell({
 
   return (
     <WorkspaceChrome>
-      <header className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 backdrop-blur-sm">
-        <div className="min-w-0 truncate text-[12px] text-carbon-blue/55">
+      <header className="sticky top-0 z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-carbon-blue/8 bg-[var(--dashboard-surface)]/95 px-4 py-1.5 backdrop-blur-sm lg:h-11 lg:flex-nowrap lg:py-0">
+        <div className="order-1 min-w-0 shrink truncate text-[12px] text-carbon-blue/55">
           <Link href="/contacts" className="font-semibold text-carbon-blue/65 hover:text-upcycle-orange">
             People
           </Link>
           <span className="text-carbon-blue/25"> / </span>
-          <span className="font-semibold text-carbon-blue">{displayName}</span>
+          <button
+            type="button"
+            onClick={() => jumpToWorkspaceSection("top")}
+            title="Scroll to top (G then 0)"
+            className="cursor-pointer font-semibold text-carbon-blue transition-colors hover:text-upcycle-orange"
+          >
+            {displayName}
+          </button>
           {isFormerEmployeeContact(record.contact) ? (
             <FormerEmployeeBadge
               variant="compact"
@@ -283,7 +296,12 @@ export function Contact360PageShell({
             </span>
           ) : null}
         </div>
-        <RoleSwitcher />
+        <div className="order-3 flex w-full min-w-0 justify-start lg:order-2 lg:w-auto lg:flex-1 lg:justify-center">
+          <WorkspaceSectionNav items={navSections} ariaLabel="Contact sections" />
+        </div>
+        <div className="order-2 shrink-0 lg:order-3">
+          <RoleSwitcher />
+        </div>
       </header>
 
       <WorkspaceMain>
@@ -311,6 +329,7 @@ export function Contact360PageShell({
           onProjectUpdated={handleProjectUpdated}
           onPipelineUpdated={handlePipelineUpdated}
           assignableUsers={assignableUsers}
+          onNavSectionsChange={setNavSections}
         />
       </WorkspaceMain>
     </WorkspaceChrome>
