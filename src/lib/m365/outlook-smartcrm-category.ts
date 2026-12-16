@@ -90,22 +90,28 @@ function ensureSmartCrmMasterCategory(mailbox: Office.Mailbox): Promise<void> {
 const OFFICE_DIALOG_CLOSED = 12006;
 const OFFICE_DIALOG_IGNORED = 12009;
 
+export type MicrosoftConsentDialogResult =
+  | { status: "connected" }
+  | { status: "closed" }
+  | { status: "error"; reason?: string };
+
 /** Interactive Microsoft consent. The task pane cannot grant this by itself. */
-export async function openMicrosoftConsentDialog(): Promise<void> {
+export async function openMicrosoftConsentDialog(): Promise<MicrosoftConsentDialogResult> {
   const office = await whenOfficeReady(4_000);
-  const url = `${window.location.origin}/api/auth/m365/login?prompt=consent`;
+  const returnTo = encodeURIComponent("/outlook/m365-connected");
+  const url = `${window.location.origin}/api/auth/m365/login?prompt=consent&returnTo=${returnTo}`;
   const displayDialog = office?.context?.ui?.displayDialogAsync;
   if (typeof displayDialog !== "function") {
     window.open(url, "_blank", "noopener,noreferrer");
-    return;
+    return { status: "closed" };
   }
 
-  await new Promise<void>((resolve) => {
+  return await new Promise<MicrosoftConsentDialogResult>((resolve) => {
     let settled = false;
-    const finish = () => {
+    const finish = (result: MicrosoftConsentDialogResult) => {
       if (settled) return;
       settled = true;
-      resolve();
+      resolve(result);
     };
 
     displayDialog(
@@ -117,29 +123,67 @@ export async function openMicrosoftConsentDialog(): Promise<void> {
           asyncResult.status === Office?.AsyncResultStatus?.Failed
         ) {
           window.open(url, "_blank", "noopener,noreferrer");
-          finish();
+          finish({ status: "closed" });
           return;
         }
         const dialog = asyncResult.value as {
           addEventHandler?: (
             eventType: unknown,
-            handler: (arg: { error?: number }) => void,
+            handler: (arg: { message?: string; error?: number } | string) => void,
           ) => void;
           close?: () => void;
         } | null;
         if (!dialog?.addEventHandler) {
-          finish();
+          finish({ status: "closed" });
           return;
         }
+
+        dialog.addEventHandler(Office.EventType.DialogMessageReceived, (arg) => {
+          const raw =
+            typeof arg === "string"
+              ? arg
+              : typeof arg?.message === "string"
+                ? arg.message
+                : "";
+          let type = "";
+          let reason: string | undefined;
+          try {
+            const parsed = JSON.parse(raw) as { type?: string; reason?: string };
+            type = parsed.type?.trim() || "";
+            reason = parsed.reason;
+          } catch {
+            type = raw.includes("m365-connected") ? "m365-connected" : "";
+          }
+          try {
+            dialog.close?.();
+          } catch {
+            /* already closed */
+          }
+          if (type === "m365-connected") {
+            finish({ status: "connected" });
+            return;
+          }
+          if (type === "m365-error") {
+            finish({ status: "error", reason });
+            return;
+          }
+          finish({ status: "closed" });
+        });
+
         dialog.addEventHandler(Office.EventType.DialogEventReceived, (arg) => {
-          const code = typeof arg?.error === "number" ? arg.error : null;
+          const code =
+            typeof arg === "object" && arg && "error" in arg
+              ? typeof arg.error === "number"
+                ? arg.error
+                : null
+              : null;
           if (code !== OFFICE_DIALOG_CLOSED && code !== OFFICE_DIALOG_IGNORED) return;
           try {
             dialog.close?.();
           } catch {
             /* already closed */
           }
-          finish();
+          finish({ status: "closed" });
         });
       },
     );

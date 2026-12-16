@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   coerceOutlookSmtpAddress,
   isUsableCounterpartyEmail,
+  isRelationshipPartyEmail,
   pickOutlookCounterparty,
+  pickOutlookRelationshipParty,
 } from "./outlook-counterparty";
 
 describe("coerceOutlookSmtpAddress", () => {
@@ -69,5 +71,38 @@ describe("pickOutlookCounterparty", () => {
       selfEmails: self,
     });
     assert.equal(picked?.email, "bjorn@carbonemergente.com");
+  });
+});
+
+describe("pickOutlookRelationshipParty", () => {
+  const self = ["walter.aker@standard.bio"];
+
+  it("returns Standard Bio colleague From when no external party exists", () => {
+    assert.equal(
+      isUsableCounterpartyEmail("bjorn.moldskred@standard.bio", self),
+      false,
+    );
+    assert.equal(
+      isRelationshipPartyEmail("bjorn.moldskred@standard.bio", self),
+      true,
+    );
+    const picked = pickOutlookRelationshipParty({
+      from: {
+        email: "bjorn.moldskred@standard.bio",
+        displayName: "Bjørn Moldskred",
+      },
+      recipients: [{ email: "walter.aker@standard.bio", displayName: "Walter" }],
+      selfEmails: self,
+    });
+    assert.equal(picked?.email, "bjorn.moldskred@standard.bio");
+  });
+
+  it("still prefers an external contact over an internal colleague", () => {
+    const picked = pickOutlookRelationshipParty({
+      from: { email: "bjorn.moldskred@standard.bio" },
+      recipients: [{ email: "sebastian@carbonemergente.com" }],
+      selfEmails: self,
+    });
+    assert.equal(picked?.email, "sebastian@carbonemergente.com");
   });
 });

@@ -58,7 +58,11 @@ export function OutlookGraphConsentButton({
       type="button"
       className={className}
       onClick={() => {
-        void openMicrosoftConsentDialog().then(() => onConnected?.());
+        void openMicrosoftConsentDialog().then((result) => {
+          if (result.status === "connected" || result.status === "closed") {
+            onConnected?.();
+          }
+        });
       }}
     >
       {label}

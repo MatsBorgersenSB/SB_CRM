@@ -64,6 +64,26 @@ export function isMailboxOwnerEmail(
   return selfEmails.some((self) => isSameMailboxIdentity(normalized, self));
 }
 
+function isSigningOrAutomatedAddress(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  const domain = extractEmailDomain(normalized);
+  if (
+    domain === "adobesign.com" ||
+    domain === "echosign.com" ||
+    domain === "docusign.com" ||
+    domain === "docusign.net" ||
+    domain.endsWith(".adobesign.com") ||
+    domain.endsWith(".docusign.net")
+  ) {
+    return true;
+  }
+  const local = localPart(normalized);
+  return /^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|notifications?)$/i.test(
+    local,
+  );
+}
+
 /**
  * Address we can add as a CRM contact from this mail.
  * Skips empty, automated, mailbox owner, and Standard Bio colleagues.
@@ -76,23 +96,37 @@ export function isUsableCounterpartyEmail(
   if (!normalized) return false;
   if (isMailboxOwnerEmail(normalized, selfEmails)) return false;
   if (isInternalEmail(normalized)) return false;
+  return !isSigningOrAutomatedAddress(normalized);
+}
 
-  const domain = extractEmailDomain(normalized);
-  if (
-    domain === "adobesign.com" ||
-    domain === "echosign.com" ||
-    domain === "docusign.com" ||
-    domain === "docusign.net" ||
-    domain.endsWith(".adobesign.com") ||
-    domain.endsWith(".docusign.net")
-  ) {
-    return false;
+/**
+ * Address the relationship pane can open context for.
+ * Allows Standard Bio colleagues (intake shows "colleague", not add-contact).
+ * Still skips mailbox owner and signing/automated senders.
+ */
+export function isRelationshipPartyEmail(
+  email: string,
+  selfEmails: readonly string[] = [],
+): boolean {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  if (isMailboxOwnerEmail(normalized, selfEmails)) return false;
+  return !isSigningOrAutomatedAddress(normalized);
+}
+
+function pickFirstMatchingParty(
+  parties: Array<OutlookParty | null | undefined>,
+  predicate: (email: string) => boolean,
+): OutlookParty | null {
+  for (const party of parties) {
+    const email = party?.email ? normalizeEmail(party.email) : "";
+    if (!email || !predicate(email)) continue;
+    return {
+      email,
+      displayName: party?.displayName?.trim() ?? "",
+    };
   }
-
-  const local = localPart(normalized);
-  return !/^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|notifications?)$/i.test(
-    local,
-  );
+  return null;
 }
 
 /**
@@ -106,26 +140,31 @@ export function pickOutlookCounterparty(input: {
   selfEmails: readonly string[];
 }): OutlookParty | null {
   const selfEmails = input.selfEmails.map(normalizeEmail).filter(Boolean);
+  const external = (email: string) => isUsableCounterpartyEmail(email, selfEmails);
+  return (
+    pickFirstMatchingParty([input.from, input.sender], external) ??
+    pickFirstMatchingParty(input.recipients ?? [], external)
+  );
+}
 
-  const envelope = [input.from, input.sender];
-  for (const party of envelope) {
-    const email = party?.email ? normalizeEmail(party.email) : "";
-    if (email && isUsableCounterpartyEmail(email, selfEmails)) {
-      return {
-        email,
-        displayName: party?.displayName?.trim() ?? "",
-      };
-    }
-  }
+/**
+ * Who this mail is with for the Outlook relationship pane.
+ * External contacts first; otherwise a Standard Bio colleague From/To.
+ */
+export function pickOutlookRelationshipParty(input: {
+  from?: OutlookParty | null;
+  sender?: OutlookParty | null;
+  recipients?: OutlookParty[];
+  selfEmails: readonly string[];
+}): OutlookParty | null {
+  const external = pickOutlookCounterparty(input);
+  if (external) return external;
 
-  for (const party of input.recipients ?? []) {
-    const email = normalizeEmail(party.email);
-    if (!isUsableCounterpartyEmail(email, selfEmails)) continue;
-    return {
-      email,
-      displayName: party.displayName?.trim() ?? "",
-    };
-  }
-
-  return null;
+  const selfEmails = input.selfEmails.map(normalizeEmail).filter(Boolean);
+  const relationship = (email: string) =>
+    isRelationshipPartyEmail(email, selfEmails);
+  return (
+    pickFirstMatchingParty([input.from, input.sender], relationship) ??
+    pickFirstMatchingParty(input.recipients ?? [], relationship)
+  );
 }

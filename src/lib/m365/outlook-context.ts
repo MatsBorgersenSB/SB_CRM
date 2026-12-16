@@ -10,7 +10,8 @@ import {
   coerceOutlookSmtpAddress,
   isMailboxOwnerEmail,
   isUsableCounterpartyEmail,
-  pickOutlookCounterparty,
+  isRelationshipPartyEmail,
+  pickOutlookRelationshipParty,
 } from "@/lib/m365/outlook-counterparty";
 import {
   mailboxHostUsesRestItemIds,
@@ -73,27 +74,35 @@ function pickBestCounterpartyFromSeeds(
   seeds: OutlookOpenMessageSeed[],
   selfEmails: readonly string[],
 ): OutlookSenderDetails | null {
-  const counts = new Map<string, { count: number; displayName: string }>();
-  for (const seed of seeds) {
-    const sender = seed.senderEmail.trim().toLowerCase();
-    if (isUsableCounterpartyEmail(sender, selfEmails)) {
-      bumpCounterpartyCount(counts, sender, seed.senderDisplayName || "");
-    }
-    for (const recipient of seed.recipientEmails ?? []) {
-      if (isUsableCounterpartyEmail(recipient, selfEmails)) {
-        bumpCounterpartyCount(counts, recipient, "");
+  const countWith = (
+    predicate: (email: string) => boolean,
+  ): OutlookSenderDetails | null => {
+    const counts = new Map<string, { count: number; displayName: string }>();
+    for (const seed of seeds) {
+      const sender = seed.senderEmail.trim().toLowerCase();
+      if (predicate(sender)) {
+        bumpCounterpartyCount(counts, sender, seed.senderDisplayName || "");
+      }
+      for (const recipient of seed.recipientEmails ?? []) {
+        if (predicate(recipient)) {
+          bumpCounterpartyCount(counts, recipient, "");
+        }
       }
     }
-  }
-
-  let best: { email: string; count: number; displayName: string } | null = null;
-  for (const [email, row] of counts) {
-    if (!best || row.count > best.count) {
-      best = { email, count: row.count, displayName: row.displayName };
+    let best: { email: string; count: number; displayName: string } | null = null;
+    for (const [email, row] of counts) {
+      if (!best || row.count > best.count) {
+        best = { email, count: row.count, displayName: row.displayName };
+      }
     }
-  }
-  if (!best) return null;
-  return { email: best.email, displayName: best.displayName };
+    if (!best) return null;
+    return { email: best.email, displayName: best.displayName };
+  };
+
+  return (
+    countWith((email) => isUsableCounterpartyEmail(email, selfEmails)) ??
+    countWith((email) => isRelationshipPartyEmail(email, selfEmails))
+  );
 }
 
 export async function resolveOutlookSenderDetails(): Promise<OutlookSenderDetails | null> {
@@ -140,7 +149,7 @@ export async function resolveOutlookSenderDetails(): Promise<OutlookSenderDetail
       delayMs: fromIsSelfOrInternal || !fromEmail ? 350 : 250,
     });
 
-    const picked = pickOutlookCounterparty({
+    const picked = pickOutlookRelationshipParty({
       from: fromEmail
         ? { email: fromEmail, displayName: fromDetails?.displayName ?? "" }
         : null,
@@ -848,14 +857,20 @@ function seedIsUsable(seed: OutlookOpenMessageSeed): boolean {
   );
 }
 
-/** True when EWS/Graph should fill sender or To — including Sent Items with empty recipients. */
+/**
+ * True when EWS/Graph should fill missing From/To.
+ * Do not treat "only a Standard Bio colleague" as incomplete — that wrongly
+ * forces a Connect Microsoft 365 prompt on internal mail.
+ */
 function seedNeedsCounterpartyEnrichment(
   seed: OutlookOpenMessageSeed,
   selfEmails: readonly string[],
 ): boolean {
   if (!seed.externalMessageId.trim()) return false;
   if (!seedIsUsable(seed)) return true;
-  return pickBestCounterpartyFromSeeds([seed], selfEmails) == null;
+  const fromIsSelf = isMailboxOwnerEmail(seed.senderEmail, selfEmails);
+  if (!fromIsSelf) return false;
+  return !(seed.recipientEmails ?? []).some((email) => email.trim());
 }
 
 function sameMailboxItemId(mailbox: Office.Mailbox, a: string, b: string): boolean {
