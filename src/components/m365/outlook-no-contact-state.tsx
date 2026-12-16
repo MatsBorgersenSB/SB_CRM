@@ -325,10 +325,16 @@ export function OutlookNoContactState({
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
         detail?: string;
+        code?: string;
         documentsSaved?: number;
         skippedAttachments?: Array<{ name: string; reason: string }>;
       };
       if (!response.ok) {
+        if (payload.code === "M365_RECONNECT_REQUIRED" || response.status === 409) {
+          throw new Error(
+            "Connect Microsoft 365 once (Connect button in this pane), then file attachments again.",
+          );
+        }
         throw new Error(payload.detail || payload.error || "Could not file attachments.");
       }
       const saved = payload.documentsSaved ?? 0;

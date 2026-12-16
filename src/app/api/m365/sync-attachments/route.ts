@@ -6,7 +6,7 @@ import {
   EML_ATTACHMENT_ID,
   fetchM365MessageAttachmentsDetailed,
   fetchM365MessageMimeSource,
-  getActiveM365AccessToken,
+  resolveActorM365AccessToken,
   safeFileStem,
   type M365AttachmentMeta,
   type M365SkippedAttachment,
@@ -212,12 +212,20 @@ export async function POST(request: Request) {
         );
       }
     } else {
-      const active = await getActiveM365AccessToken(actor.userId);
+      const active = await resolveActorM365AccessToken({
+        userId: actor.userId,
+        azureOid: actor.azureOid,
+      });
       integrationId = active?.integrationId ?? null;
     }
     if (!integrationId) {
       return NextResponse.json(
-        { error: "No active M365 integration — connect Outlook first" },
+        {
+          error:
+            "Microsoft 365 is not connected for this account. Connect once so SmartCRM can file attachments.",
+          code: "M365_RECONNECT_REQUIRED",
+          connectUrl: "/api/auth/m365/login?prompt=consent",
+        },
         { status: 409 },
       );
     }

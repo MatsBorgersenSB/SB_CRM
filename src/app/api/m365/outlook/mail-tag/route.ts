@@ -15,6 +15,7 @@ import { findPrismaContactByIdOrEmail } from "@/lib/resolve-contact-route";
 import { prismaLiveCompanyWhere, prismaLiveOpportunityWhere } from "@/lib/demo-seed-markers";
 import { readOutlookMessagesFromGraph } from "@/lib/m365/outlook-selected-message-graph";
 import { toGraphRestMessageId } from "@/lib/m365/outlook-selection";
+import { resolveActorM365AccessToken } from "@/lib/m365-client";
 import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
 type LinkOption = {
@@ -190,7 +191,11 @@ export async function GET(request: Request) {
       sentAt: string;
       senderEmail: string;
     }> = [];
-    const needsMicrosoftConsent = false;
+    const activeM365 = await resolveActorM365AccessToken({
+      userId: actor.userId,
+      azureOid: actor.azureOid,
+    });
+    const needsMicrosoftConsent = !activeM365;
     if (conversationId) {
       const rows = await prisma.emailMessageRecord.findMany({
         where: { conversationId, isDeletedInSource: false },

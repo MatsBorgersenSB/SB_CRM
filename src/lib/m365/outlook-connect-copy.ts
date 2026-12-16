@@ -9,4 +9,4 @@ export const OUTLOOK_CONNECT_HINT =
   "Use the button above inside Outlook. A separate browser tab cannot finish the connection for this pane.";
 
 export const OUTLOOK_GRAPH_CONSENT_BODY =
-  "Microsoft needs one approval so SmartCRM can read and mark mail in this mailbox.";
+  "Microsoft needs one approval so SmartCRM can read mail, mark it, and file attachments from this mailbox.";

@@ -319,7 +319,17 @@ export function MailShell({
         }),
       });
       if (!response.ok) {
-        throw new Error(await readError(response, "Could not file attachments"));
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          detail?: string;
+          code?: string;
+        };
+        if (payload.code === "M365_RECONNECT_REQUIRED") {
+          throw new Error(
+            "Connect Microsoft 365 to file attachments (Settings → Microsoft 365, or Outlook Connect).",
+          );
+        }
+        throw new Error(payload.detail || payload.error || "Could not file attachments");
       }
       const payload = (await response.json().catch(() => ({}))) as {
         documentsSaved?: number;

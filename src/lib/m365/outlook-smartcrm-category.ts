@@ -87,18 +87,61 @@ function ensureSmartCrmMasterCategory(mailbox: Office.Mailbox): Promise<void> {
   });
 }
 
+const OFFICE_DIALOG_CLOSED = 12006;
+const OFFICE_DIALOG_IGNORED = 12009;
+
 /** Interactive Microsoft consent. The task pane cannot grant this by itself. */
 export async function openMicrosoftConsentDialog(): Promise<void> {
   const office = await whenOfficeReady(4_000);
   const url = `${window.location.origin}/api/auth/m365/login?prompt=consent`;
   const displayDialog = office?.context?.ui?.displayDialogAsync;
-  if (typeof displayDialog === "function") {
+  if (typeof displayDialog !== "function") {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+
     displayDialog(
       url,
       { height: 70, width: 40, displayInIframe: false, promptBeforeOpen: false },
-      () => undefined,
+      (asyncResult) => {
+        if (
+          asyncResult.status === "failed" ||
+          asyncResult.status === Office?.AsyncResultStatus?.Failed
+        ) {
+          window.open(url, "_blank", "noopener,noreferrer");
+          finish();
+          return;
+        }
+        const dialog = asyncResult.value as {
+          addEventHandler?: (
+            eventType: unknown,
+            handler: (arg: { error?: number }) => void,
+          ) => void;
+          close?: () => void;
+        } | null;
+        if (!dialog?.addEventHandler) {
+          finish();
+          return;
+        }
+        dialog.addEventHandler(Office.EventType.DialogEventReceived, (arg) => {
+          const code = typeof arg?.error === "number" ? arg.error : null;
+          if (code !== OFFICE_DIALOG_CLOSED && code !== OFFICE_DIALOG_IGNORED) return;
+          try {
+            dialog.close?.();
+          } catch {
+            /* already closed */
+          }
+          finish();
+        });
+      },
     );
-    return;
-  }
-  window.open(url, "_blank", "noopener,noreferrer");
+  });
 }

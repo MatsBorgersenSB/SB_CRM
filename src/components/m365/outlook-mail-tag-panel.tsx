@@ -301,11 +301,12 @@ export function OutlookMailTagPanel({
   const selectedCount = seeds.length;
   const selectedTagLabel = options.find((row) => row.id === selectedId)?.label ?? "";
   const seedAttachments = seeds.flatMap((row) => row.attachments ?? []);
-  const destinationSummary =
-    seedAttachments.length === 0
+  const destinationSummary = needsMicrosoftConsent
+    ? "Save links the mail. Connect Microsoft 365 above to file attachments into SmartDocs."
+    : seedAttachments.length === 0
       ? selectedTagLabel
-        ? `Saving links to ${selectedTagLabel}. Deep attachment filing is in SmartCRM web.`
-        : "Save links the mail. Deep attachment filing is in SmartCRM web."
+        ? `Saving links to ${selectedTagLabel}. Attachments file into SmartDocs when present.`
+        : "Save links the mail. Attachments file into SmartDocs when present."
       : selectedTagLabel
         ? `${seedAttachments.length} attachment(s) auto-file with save · link ${selectedTagLabel}. Review/classify in SmartCRM if needed.`
         : `${seedAttachments.length} attachment(s) auto-file with save. Review/classify in SmartCRM if needed.`;
@@ -523,6 +524,7 @@ export function OutlookMailTagPanel({
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
         detail?: string;
+        code?: string;
         documentsSaved?: number;
         fetchedAttachments?: number;
         skippedEmailCount?: number;
@@ -530,6 +532,14 @@ export function OutlookMailTagPanel({
       };
 
       if (!response.ok) {
+        if (payload.code === "M365_RECONNECT_REQUIRED" || response.status === 409) {
+          setNeedsMicrosoftConsent(true);
+          setSyncError(null);
+          setSyncStatus(
+            "Connect Microsoft 365 once, then attachments file automatically into SmartDocs.",
+          );
+          return;
+        }
         throw new Error(payload.detail || payload.error || "Could not sync attachments");
       }
 
@@ -594,7 +604,21 @@ export function OutlookMailTagPanel({
       </p>
       <SelectedMailSubjects seeds={seeds} />
 
-      {needsMicrosoftConsent ? <OutlookGraphConsentStrip /> : null}
+      {needsMicrosoftConsent ? (
+        <OutlookGraphConsentStrip
+          onConnected={() => {
+            setNeedsMicrosoftConsent(false);
+            setSyncError(null);
+            setSyncStatus("Microsoft 365 connected — filing attachments…");
+            if (seeds.length > 0) {
+              void syncAttachmentsToSmartDocs({
+                seeds,
+                link: currentSelectionLink,
+              });
+            }
+          }}
+        />
+      ) : null}
 
       {importCompletedBanner && !error ? (
         <div

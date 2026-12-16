@@ -1127,6 +1127,167 @@ export async function getActiveM365AccessToken(
   return unknownScopeCandidate;
 }
 
+/**
+ * Attach an orphaned (userId null) active M365 row to the signed-in SmartCRM user
+ * when `userObjectId` matches their Entra OID. Safe reclaim only — never steals a
+ * row already owned by another userId.
+ */
+export async function claimOrphanedM365IntegrationForActor(input: {
+  userId: string;
+  azureOid: string;
+}): Promise<{ integrationId: string } | null> {
+  const userId = input.userId?.trim();
+  const azureOid = input.azureOid?.trim();
+  if (!userId || !azureOid) return null;
+
+  const prisma = getPrisma();
+  const orphan = await prisma.externalIntegration.findFirst({
+    where: {
+      provider: "m365_graph",
+      status: "active",
+      userId: null,
+      userObjectId: azureOid,
+    },
+    orderBy: { updatedAt: "desc" },
+    select: { id: true },
+  });
+  if (!orphan) return null;
+
+  const updated = await prisma.externalIntegration.update({
+    where: { id: orphan.id },
+    data: { userId },
+    select: { id: true },
+  });
+  console.info(
+    JSON.stringify({
+      event: "m365_token_outcome",
+      outcome: "orphan_claimed",
+      integrationId: updated.id,
+      userAzureOid: azureOid,
+    }),
+  );
+  return { integrationId: updated.id };
+}
+
+export type ResolveActorM365AccessTokenDeps = {
+  getByUserId: (
+    userId: string,
+    options?: { requiredAnyScopes?: string[] },
+  ) => Promise<{ accessToken: string; integrationId: string; grantedScopes?: string | null } | null>;
+  claimOrphan: (input: {
+    userId: string;
+    azureOid: string;
+  }) => Promise<{ integrationId: string } | null>;
+  getStrictByOid: (
+    azureOid: string | null | undefined,
+  ) => Promise<StrictM365TokenResult>;
+  ensureOwnedByActor: (input: {
+    integrationId: string;
+    userId: string;
+    azureOid: string;
+  }) => Promise<boolean>;
+};
+
+/**
+ * Resolve Graph access for a session actor.
+ * 1) userId-owned active integration
+ * 2) claim orphan matching Entra OID, then retry
+ * 3) OID-matched integration already owned by this userId (strict path)
+ * Never borrows another colleague's userId-owned row.
+ */
+export async function resolveActorM365AccessTokenWithDeps(
+  actor: { userId: string; azureOid?: string | null },
+  deps: ResolveActorM365AccessTokenDeps,
+  options?: { requiredAnyScopes?: string[] },
+): Promise<{ accessToken: string; integrationId: string; grantedScopes?: string | null } | null> {
+  const userId = actor.userId?.trim();
+  if (!userId) return null;
+
+  const byUser = await deps.getByUserId(userId, options);
+  if (byUser) return byUser;
+
+  const azureOid = actor.azureOid?.trim() || "";
+  if (!azureOid) return null;
+
+  const claimed = await deps.claimOrphan({ userId, azureOid });
+  if (claimed) {
+    const afterClaim = await deps.getByUserId(userId, options);
+    if (afterClaim) return afterClaim;
+  }
+
+  const strict = await deps.getStrictByOid(azureOid);
+  if (!strict.ok) return null;
+
+  const owned = await deps.ensureOwnedByActor({
+    integrationId: strict.integrationId,
+    userId,
+    azureOid,
+  });
+  if (!owned) return null;
+
+  return {
+    accessToken: strict.accessToken,
+    integrationId: strict.integrationId,
+    grantedScopes: strict.grantedScopes,
+  };
+}
+
+/**
+ * Ensure an OID-matched integration is owned by `userId` before expectedUserId
+ * Graph callers run. Claims only when userId is null or already this actor.
+ */
+export async function ensureM365IntegrationOwnedByActor(input: {
+  integrationId: string;
+  userId: string;
+  azureOid: string;
+}): Promise<boolean> {
+  const integrationId = input.integrationId?.trim();
+  const userId = input.userId?.trim();
+  const azureOid = input.azureOid?.trim();
+  if (!integrationId || !userId || !azureOid) return false;
+
+  const prisma = getPrisma();
+  const row = await prisma.externalIntegration.findUnique({
+    where: { id: integrationId },
+    select: { id: true, userId: true, userObjectId: true, provider: true, status: true },
+  });
+  if (
+    !row ||
+    row.provider !== "m365_graph" ||
+    row.status !== "active" ||
+    row.userObjectId !== azureOid
+  ) {
+    return false;
+  }
+  if (row.userId && row.userId !== userId) {
+    return false;
+  }
+  if (!row.userId) {
+    await prisma.externalIntegration.update({
+      where: { id: row.id },
+      data: { userId },
+    });
+  }
+  return true;
+}
+
+/** Session-actor Graph token: userId first, then Entra OID orphan reclaim. */
+export async function resolveActorM365AccessToken(
+  actor: { userId: string; azureOid?: string | null },
+  options?: { requiredAnyScopes?: string[] },
+): Promise<{ accessToken: string; integrationId: string; grantedScopes?: string | null } | null> {
+  return resolveActorM365AccessTokenWithDeps(
+    actor,
+    {
+      getByUserId: getActiveM365AccessToken,
+      claimOrphan: claimOrphanedM365IntegrationForActor,
+      getStrictByOid: getStrictM365AccessToken,
+      ensureOwnedByActor: ensureM365IntegrationOwnedByActor,
+    },
+    options,
+  );
+}
+
 export type ActiveM365AccessTokenCandidate = {
   accessToken: string;
   integrationId: string;

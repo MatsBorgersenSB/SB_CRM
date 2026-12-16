@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getActiveM365AccessToken } from "@/lib/m365-client";
+import { resolveActorM365AccessToken } from "@/lib/m365-client";
 import { readOutlookMessagesFromGraph } from "@/lib/m365/outlook-selected-message-graph";
 import { requireSessionActor, SessionActorError } from "@/lib/security/session-actor";
 
@@ -34,7 +34,10 @@ export async function POST(request: Request) {
       }>;
     };
     const items = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
-    const token = await getActiveM365AccessToken(actor.userId);
+    const token = await resolveActorM365AccessToken({
+      userId: actor.userId,
+      azureOid: actor.azureOid,
+    });
     if (!token) {
       return NextResponse.json({ messages: [], needsMicrosoftConsent: true });
     }
