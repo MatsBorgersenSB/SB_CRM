@@ -11,6 +11,7 @@ import type { PipelineRow } from "@/types/pipeline";
 import type { SmartDocLibraryRecord } from "@/types/smartdoc-library";
 import type { StandardBioUserRecord } from "@/types/user-access";
 import type { ActivityRecommendedActionType } from "@/types/activity-action-recommendations";
+import { ActivityAboutLinks } from "@/components/activities/activity-about-links";
 import { ActivityActionRecommendationsPanel } from "@/components/activities/activity-action-recommendations";
 import { ActivityWorkspaceContextSidebar } from "@/components/activities/activity-workspace-context-sidebar";
 import { ActivityWorkspaceRecord } from "@/components/activities/activity-workspace-record";
@@ -456,6 +457,14 @@ export function ActivityBriefingView({
           </div>
         </div>
       ) : null}
+
+      {/* About this meeting — always-visible CRM links (Contact / Company / Opp / Project) */}
+      <ActivityAboutLinks
+        activity={activity}
+        companies={companies}
+        pipelines={pipelines}
+        onUpdated={setActivity}
+      />
 
       {assigneeOptions.length > 0 ? (
         <div className="flex flex-col gap-3 border border-carbon-blue/10 bg-carbon-blue/[0.02] px-4 py-3">

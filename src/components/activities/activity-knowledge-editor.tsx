@@ -29,7 +29,7 @@ export function ActivityKnowledgeEditor({
   activity,
   companies,
   pipelines,
-  allActivities = [],
+  allActivities: _allActivities = [],
   defaultEditing = false,
   renderReadView,
 }: ActivityKnowledgeEditorProps & { defaultEditing?: boolean }) {
@@ -216,8 +216,14 @@ export function ActivityKnowledgeEditor({
               onChange={(e) => {
                 const nextDeal = e.target.value;
                 setDealId(nextDeal);
+                // Also attach the opportunity's company — do not replace primary company.
                 const dealCompany = companies.find((c) => c.pipelineIds.includes(nextDeal));
-                if (dealCompany) setCompanyId(dealCompany.CompanyID);
+                if (dealCompany) {
+                  if (!companyId) setCompanyId(dealCompany.CompanyID);
+                  setExplicitCompanyIds((prev) =>
+                    prev.includes(dealCompany.CompanyID) ? prev : [...prev, dealCompany.CompanyID],
+                  );
+                }
               }}
               className="mt-1 w-full border border-carbon-blue/12 px-3 py-2 text-sm text-carbon-blue outline-none focus:border-upcycle-orange/40"
             >
