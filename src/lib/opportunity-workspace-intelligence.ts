@@ -1023,7 +1023,7 @@ export function buildOpportunityUnderstanding(
   activities: Activity[],
   attentionItems: AttentionItem[],
 ): OpportunityUnderstanding {
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
   const dealActivities = getActivitiesForDeal(activities, pipeline.id);
   const clientObjective = inferClientObjective(pipeline, company);
   const criticalGaps = buildCriticalKnowledgeGaps(

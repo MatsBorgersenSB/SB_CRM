@@ -36,7 +36,7 @@ export function resolveAttentionActions(item: AttentionItem): AttentionAction[] 
     case "complete_overdue_commitment":
       actions.push({
         kind: "complete_commitment",
-        label: "Complete Commitment",
+        label: "Mark done",
         href: item.href,
       });
       pushDraftEmail();
@@ -140,7 +140,7 @@ export function resolveAttentionActions(item: AttentionItem): AttentionAction[] 
       if (item.objectType === "Activity") {
         actions.push({
           kind: "complete_commitment",
-          label: "Complete",
+          label: "Mark done",
           href: item.href,
         });
       }

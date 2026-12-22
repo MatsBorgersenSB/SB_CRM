@@ -126,12 +126,12 @@ C:\Users\aar20\AppData\Roaming\Python\Python315\Scripts\graphify-mcp.exe
 
 **E2E (project suite)** — `playwright.config.ts`:
 
-- `testDir: tests/e2e`, `baseURL: http://localhost:3000`, Chromium only.
+- `testDir: tests/e2e`, `baseURL: http://localhost:3100`, Chromium only.
 - Auto-starts `npm run dev` (`reuseExistingServer` locally); env `E2E=1`, `NEXT_TELEMETRY_DISABLED=1`. `E2E=1` enables soft health probes so smoke tests need no live Postgres.
 - CI: 1 worker, 2 retries, HTML report. Local: `list` reporter. Trace on first retry; screenshot on failure.
 - Artifacts `test-results/`, `playwright-report/` are git-ignored.
 
-**Playwright MCP (agent-driven browser):** start `npm run dev`, then ask the agent to open `http://localhost:3000`. Capabilities used here: accessibility snapshots (structure), screenshots (visual), network timings, console errors. Auth is Microsoft Entra SSO — the agent cannot complete SSO; sign in manually then hand back. Don't loop on a failing interaction: stop and report.
+**Playwright MCP (agent-driven browser):** start `npm run dev`, then ask the agent to open `http://localhost:3100`. Capabilities used here: accessibility snapshots (structure), screenshots (visual), network timings, console errors. Auth is Microsoft Entra SSO — the agent cannot complete SSO; sign in manually then hand back. Don't loop on a failing interaction: stop and report.
 
 ### 1.4 Context7 MCP
 
@@ -224,7 +224,7 @@ npm install ai @ai-sdk/openai @ai-sdk/anthropic @ai-sdk/google zod
 | `src/app/api/inngest/route.ts` | `serve({ client, functions })` → `GET`, `POST`, `PUT` |
 
 - **Middleware bypass:** `/api/inngest` is excluded in `src/middleware.ts` (both the allow-list and matcher). Machine-to-machine; verified by `INNGEST_SIGNING_KEY` in production.
-- **Local dev (two terminals):** `npm run dev` + `npx inngest-cli@latest dev` → UI at `http://localhost:8288`. If auto-discovery fails: `npx inngest-cli@latest dev -u http://localhost:3000/api/inngest`.
+- **Local dev (two terminals):** `npm run dev` + `npx inngest-cli@latest dev` → UI at `http://localhost:8288`. If auto-discovery fails: `npx inngest-cli@latest dev -u http://localhost:3100/api/inngest`.
 - **Smoke test:** in the Dev Server UI send event `crm/healthcheck.requested`; confirm `crm-background-healthcheck` completes.
 - **Existing Vercel crons** (`vercel.json`, protected by `CRON_SECRET`): `/api/cron/m365-mail-sync` (every 10 min), `/api/cron/m365-renew-subscriptions` (every 12 h), `/api/cron/tender-ingest` (daily 06:00 UTC). To migrate heavy work: define an event, move the work into a function with each unit in `step.run(...)`, have the route/cron `inngest.send(...)` instead of working inline. Migrate one job at a time.
 - After each production deploy, re-sync the app in the Inngest dashboard against the production `/api/inngest` URL.
@@ -272,7 +272,7 @@ Report: who depends on it, what could break, and the safest change. Do not edit 
 
 ```text
 `<URL, e.g. /?boot=1>` is slow. Diagnose; don't fix yet.
-1. Start from http://localhost:3000 (assume `npm run dev` is running). Use the Playwright MCP to load the page, and report the network waterfall: slowest 5 requests with timings, payload sizes, and any console errors.
+1. Start from http://localhost:3100 (assume `npm run dev` is running). Use the Playwright MCP to load the page, and report the network waterfall: slowest 5 requests with timings, payload sizes, and any console errors.
 2. Use graphify to trace the execution path from that route to its data access (`getPrisma()` callers). List sequential awaits that could be parallel.
 3. For the suspect query, use the Postgres MCP to run EXPLAIN ANALYZE (SELECT only) and report scans, row estimates vs actual, and missing indexes.
 Give a ranked list of causes with measured evidence and expected gain.
@@ -283,7 +283,7 @@ Give a ranked list of causes with measured evidence and expected gain.
 ```text
 Fix/build: <describe UI problem or feature> on <route>.
 1. Read the relevant spec in /docs (FS-0XX) and the skills `vercel-react-best-practices`, `vercel-composition-patterns`, `web-design-guidelines`, and `.cursor/skills/living-workspace`.
-2. Use the Playwright MCP at http://localhost:3000 to reproduce first: take a snapshot + screenshot at 1440px and 390px widths. If sign-in blocks you, stop and ask me.
+2. Use the Playwright MCP at http://localhost:3100 to reproduce first: take a snapshot + screenshot at 1440px and 390px widths. If sign-in blocks you, stop and ask me.
 3. Make minimal edits following existing patterns in src/.
 4. Re-verify with Playwright (screenshot after) and apply the 3-second and Michelin tests: what am I looking at, what matters, what next? Remove anything that doesn't drive a decision.
 ```
@@ -373,9 +373,9 @@ $gfy = "C:\Users\aar20\AppData\Roaming\Python\Python315\Scripts\graphify.exe"
 
 git pull
 npm ci                                              # only if package-lock.json changed (postinstall runs prisma generate)
-npm run dev                                         # Next.js → http://localhost:3000
+npm run dev                                         # Next.js → http://localhost:3100
 npx inngest-cli@latest dev                          # Inngest Dev Server → http://localhost:8288 (second terminal)
-npx inngest-cli@latest dev -u http://localhost:3000/api/inngest   # if auto-discovery fails
+npx inngest-cli@latest dev -u http://localhost:3100/api/inngest   # if auto-discovery fails
 npx prisma studio                                   # DB browser → http://localhost:5555 (dev DB only)
 npx prisma generate                                 # regenerate client → src/generated/prisma
 npx prisma migrate dev                              # create/apply migrations LOCALLY

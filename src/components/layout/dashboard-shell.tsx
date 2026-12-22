@@ -7,9 +7,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RoleSwitcher } from "@/components/auth/role-switcher";
 import { MyAttentionPanel } from "@/components/attention/my-attention-panel";
-import { MyWorkPanel } from "@/components/attention/my-work-panel";
+import { AttentionQueueTable } from "@/components/attention/attention-queue-table";
 import { PortfolioRecommendationsPanel } from "@/components/attention/portfolio-recommendations-panel";
-import { buildMyWorkQueue } from "@/lib/my-work-queue";
 import { WorkspaceChrome } from "@/components/layout/workspace-chrome";
 import { WorkspaceHeader } from "@/components/ui/workspace-header";
 import { WorkspaceMain, WorkspaceStack } from "@/components/ui/workspace-main";
@@ -19,22 +18,29 @@ import { useAuth } from "@/context/auth-context";
 import { buildRelationshipCommandCenter } from "@/lib/relationship-intelligence";
 import { buildAttentionQueue, topAttentionHeadline } from "@/lib/smart-attention-engine";
 import {
+  ATTENTION_OWNER_ALL,
+  ATTENTION_OWNER_MINE,
+  filterAttentionItems,
+  parseTodayFilters,
+} from "@/lib/attention-queue-filters";
+import {
   flattenAttentionQueue,
   groupAttentionBySeverity,
   type AttentionItem,
   type AttentionQueue,
 } from "@/types/attention-item";
 import {
+  attentionDoLabel,
   attentionImpact,
   attentionSortLine,
   attentionStatusLabel,
   attentionSummaryLine,
   attentionWho,
+  dedupeAttentionByCompany,
   isCommitmentItem,
   isQuietRelationship,
-  sentenceCaseAction,
+  partitionTodayAttention,
   countUpcomingTasks,
-  dedupeQueueByCompany,
 } from "@/lib/attention-focus";
 import {
   hydrateAttentionSetAside,
@@ -62,6 +68,9 @@ import type { CompanyCorrespondenceEvidence } from "@/lib/company-correspondence
 import type { SmartDocLibraryRecord } from "@/types/smartdoc-library";
 import type { TenderListItem } from "@/lib/tenders/types";
 import type { MailFilingGapSignal } from "@/lib/mail-filing-gaps";
+import type { AttentionStoredMail } from "@/types/attention-item";
+import type { StandardBioUserRecord } from "@/types/user-access";
+import { CommitmentClosePanel } from "@/components/attention/commitment-close-panel";
 import {
   mergeInboundMailIntoCorrespondence,
   type InboundMailAttentionSignal,
@@ -79,6 +88,8 @@ type DashboardShellProps = {
   tenders?: TenderListItem[];
   inboundMail?: InboundMailAttentionSignal[];
   mailFilingGaps?: MailFilingGapSignal[];
+  storedMailByActivityId?: Record<string, AttentionStoredMail>;
+  assignableUsers?: StandardBioUserRecord[];
   loadFailures?: string[];
 };
 
@@ -126,6 +137,8 @@ function DashboardShellContent({
   tenders,
   inboundMail,
   mailFilingGaps,
+  storedMailByActivityId,
+  assignableUsers = [],
   loadFailures = [],
 }: DashboardShellProps) {
   const router = useRouter();
@@ -136,7 +149,14 @@ function DashboardShellContent({
     assignmentNote?: string;
   } | null>(null);
   const searchParams = useSearchParams();
-  const ownerFilter = searchParams.get("owner") ?? undefined;
+  const todayFilters = parseTodayFilters({
+    owner: searchParams.get("owner"),
+    kind: searchParams.get("kind"),
+    due: searchParams.get("due"),
+    q: searchParams.get("q"),
+  });
+  const ownerFilter =
+    todayFilters.owner === ATTENTION_OWNER_MINE ? undefined : todayFilters.owner;
   const { user } = useAuth();
   const assist = useSmartAssistActionHost({
     ownerName: user.displayName,
@@ -149,7 +169,6 @@ function DashboardShellContent({
         return;
       }
       if (isCommitmentItem(item)) {
-        router.push(item.href || "/activities");
         return;
       }
       const verb = item.suggestedAiAction.toLowerCase();
@@ -267,6 +286,7 @@ function DashboardShellContent({
         tenders,
         inboundMail,
         mailFilingGaps,
+        storedMailByActivityId,
       });
       return {
         queue: built,
@@ -287,6 +307,7 @@ function DashboardShellContent({
     tenders,
     inboundMail,
     mailFilingGaps,
+    storedMailByActivityId,
   ]);
   const attentionQueue = attentionResult.queue;
   const shownFailures = [
@@ -310,11 +331,57 @@ function DashboardShellContent({
     () => listDismissedAttentionIds().join("\n"),
     () => "",
   );
-  const focusQueue = useMemo(() => {
+  const partitioned = useMemo(() => {
     const ids = new Set(dismissedKey ? dismissedKey.split("\n") : []);
-    return omitDismissed(dedupeQueueByCompany(attentionQueue), ids);
+    const live = omitDismissed(attentionQueue, ids);
+    const split = partitionTodayAttention(
+      flattenAttentionQueue(live, { includeHealthy: false }),
+    );
+    return {
+      decisions: groupAttentionBySeverity(dedupeAttentionByCompany(split.decisions)),
+      unknowns: dedupeAttentionByCompany(split.unknowns),
+    };
   }, [attentionQueue, dismissedKey]);
-  const leadItem = flattenAttentionQueue(focusQueue, { includeHealthy: false })[0];
+  const focusQueue = partitioned.decisions;
+  const [visibleItems, setVisibleItems] = useState<AttentionItem[] | null>(null);
+  const ownerScope = useMemo(() => {
+    const raw = ownerFilter?.trim();
+    if (!raw) return ATTENTION_OWNER_MINE;
+    if (raw.toLowerCase() === "all") return ATTENTION_OWNER_ALL;
+    if (raw.toLowerCase() === user.displayName.trim().toLowerCase()) {
+      return ATTENTION_OWNER_MINE;
+    }
+    return raw;
+  }, [ownerFilter, user.displayName]);
+  const fallbackItems = useMemo(() => {
+    const rows = flattenAttentionQueue(focusQueue, { includeHealthy: false });
+    return filterAttentionItems(rows, {
+      owner: ownerScope,
+      kinds: todayFilters.kinds,
+      due: todayFilters.due,
+      search: todayFilters.search,
+      currentUserName: user.displayName,
+    });
+  }, [focusQueue, ownerScope, todayFilters.due, todayFilters.kinds, todayFilters.search, user.displayName]);
+  const unknownItems = useMemo(
+    () =>
+      filterAttentionItems(partitioned.unknowns, {
+        owner: ownerScope,
+        currentUserName: user.displayName,
+      }),
+    [ownerScope, partitioned.unknowns, user.displayName],
+  );
+  const showUnknowns =
+    unknownItems.length > 0 &&
+    todayFilters.kinds.length === 0 &&
+    todayFilters.due === "all" &&
+    todayFilters.search.length === 0;
+  const focusItems = visibleItems ?? fallbackItems;
+  const displayQueue = useMemo(() => groupAttentionBySeverity(focusItems), [focusItems]);
+  const leadItem = focusItems[0];
+  const handleVisibleItems = useCallback((items: AttentionItem[]) => {
+    setVisibleItems(items);
+  }, []);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -351,30 +418,21 @@ function DashboardShellContent({
     return countUpcomingTasks(live, user.displayName, surfaced);
   }, [scopedActivities, scopedCompanies, scopedPipelines, attentionQueue, user.displayName]);
 
-  const myWorkQueue = useMemo(
-    () =>
-      buildMyWorkQueue({
-        user,
-        companies: scopedCompanies,
-        pipelines: scopedPipelines,
-        activities: scopedActivities,
-      }),
-    [user, scopedCompanies, scopedPipelines, scopedActivities],
-  );
-
   const recentActivity = data.recentActivities.slice(0, 4);
 
   return (
     <WorkspaceChrome>
         <WorkspaceHeader
           scope="Today"
-          title={ownerFilter ? `${ownerFilter} — needs attention` : "What needs attention"}
+          title={
+            ownerFilter && ownerFilter.toLowerCase() !== "all"
+              ? `${ownerFilter} — needs attention`
+              : "What needs attention"
+          }
           context={
-            ownerFilter
+            ownerFilter && ownerFilter.toLowerCase() !== "all"
               ? `Work for ${ownerFilter}`
-              : attentionSortLine(
-                  flattenAttentionQueue(focusQueue, { includeHealthy: false }),
-                )
+              : attentionSortLine(focusItems)
           }
           actions={<RoleSwitcher companies={scopedCompanies} />}
         />
@@ -396,24 +454,20 @@ function DashboardShellContent({
               </div>
             ) : null}
 
-            {ownerFilter ? (
-              <p className="text-[13px] text-carbon-blue/70">
-                Showing work for {ownerFilter}.{" "}
-                <Link href="/" className="font-semibold text-carbon-blue hover:text-upcycle-orange">
-                  Clear filter
-                </Link>
-              </p>
-            ) : null}
-
             <IntelligenceLead
               eyebrow="Today"
-              title={todayHeadline(focusQueue, shownFailures)}
+              title={todayHeadline(displayQueue, shownFailures)}
               summary={
                 [
-                  leadItem && isQuietRelationship(leadItem.ruleId)
+                  leadItem && isQuietRelationship(leadItem)
                     ? attentionImpact(leadItem)
                     : undefined,
-                  attentionSummaryLine(focusQueue),
+                  attentionSummaryLine(displayQueue),
+                  showUnknowns
+                    ? unknownItems.length === 1
+                      ? "1 still needs a fact."
+                      : `${unknownItems.length} still need a fact.`
+                    : undefined,
                 ]
                   .filter(Boolean)
                   .join(" ") || undefined
@@ -429,29 +483,44 @@ function DashboardShellContent({
                   : undefined
               }
               action={
-                leadItem ? (
+                leadItem && !isCommitmentItem(leadItem) ? (
                   <button
                     type="button"
                     data-today-action
                     onClick={() => doVerb(leadItem)}
                     className="inline-flex min-h-9 max-w-full items-center whitespace-normal rounded-md bg-upcycle-orange px-3 py-2 text-left text-sm font-medium leading-snug text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-upcycle-orange active:scale-[0.98]"
                   >
-                    {sentenceCaseAction(leadItem.suggestedAiAction)}
+                    {attentionDoLabel(leadItem)}
                     <span className="ml-2 text-[11px] font-semibold opacity-80">Alt+A</span>
                   </button>
                 ) : undefined
               }
             />
 
+            {leadItem && isCommitmentItem(leadItem) ? (
+              <CommitmentClosePanel
+                item={leadItem}
+                activity={scopedActivities.find(
+                  (activity) => activity.ActivityID === leadItem.sourceObjectId,
+                )}
+                assignableUsers={assignableUsers}
+                leadAction
+              />
+            ) : null}
+
             <WorkspacePanel title="The queue">
               <MyAttentionPanel
                 queue={focusQueue}
                 ownerFilter={ownerFilter}
+                onClearOwnerFilter={() => router.replace("/?owner=all")}
+                onVisibleItemsChange={handleVisibleItems}
                 loadFailed={shownFailures.length > 0}
                 onDoVerb={doVerb}
                 onScheduleMeeting={scheduleMeeting}
                 userEmail={user.email}
                 userDisplayName={user.displayName}
+                activities={scopedActivities}
+                assignableUsers={assignableUsers}
               />
             </WorkspacePanel>
 
@@ -466,12 +535,22 @@ function DashboardShellContent({
               ]}
             />
 
-            {!ownerFilter ? (
+            {showUnknowns ? (
               <CollapsibleSection
-                title={`From your team · ${myWorkQueue.assigned.length + myWorkQueue.watching.length}`}
+                title={`Unknowns · ${unknownItems.length}`}
+                description="These records still need a fact before commercial work can be recommended."
                 tier="nice-to-have"
               >
-                <MyWorkPanel queue={myWorkQueue} limit={5} />
+                <AttentionQueueTable
+                  items={unknownItems}
+                  emptyMessage="Nothing unknown in this view."
+                  onDoVerb={doVerb}
+                  onScheduleMeeting={scheduleMeeting}
+                  userEmail={user.email}
+                  userDisplayName={user.displayName}
+                  activities={scopedActivities}
+                  assignableUsers={assignableUsers}
+                />
               </CollapsibleSection>
             ) : null}
 

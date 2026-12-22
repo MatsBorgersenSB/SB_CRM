@@ -91,14 +91,19 @@ export async function hydrateAttentionSetAside(userEmail?: string): Promise<void
 
 export async function persistAttentionSetAside(
   id: string,
-  user?: { email?: string; displayName?: string },
+  user?: { email?: string; displayName?: string; note?: string },
 ): Promise<boolean> {
   try {
     const response = await fetch("/api/attention/set-aside", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, userEmail: user?.email, userDisplayName: user?.displayName }),
+      body: JSON.stringify({
+        id,
+        note: user?.note,
+        userEmail: user?.email,
+        userDisplayName: user?.displayName,
+      }),
     });
     return response.ok;
   } catch {

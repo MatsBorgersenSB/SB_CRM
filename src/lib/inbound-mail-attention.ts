@@ -6,6 +6,7 @@ import { laterIso } from "@/lib/contact-360-verdict";
 import { buildOutlookReadDeeplink } from "@/lib/m365/outlook-deeplink";
 import type { AttentionItem } from "@/types/attention-item";
 import type { Company } from "@/types/company";
+import { formatAccountOwnerDisplay } from "@/lib/company-owner";
 import { company360Href, companyMailHref } from "@/types/company-360";
 import { getContactDisplayName } from "@/types/contact";
 
@@ -88,8 +89,8 @@ export function buildInboundMailAttention(
       severity: today ? "urgent" : "needs_attention",
       status: "open",
       recommendation: `New mail from ${who} — ${subject || signal.subject}`,
-      suggestedAiAction: "Read and decide next step",
-      ownerLabel: company.AccountOwner?.Title || undefined,
+      suggestedAiAction: "Read the mail",
+      ownerLabel: formatAccountOwnerDisplay(company.AccountOwner) ?? undefined,
       dueDate: signal.sentAt,
       href: company360Href(company.CompanyID),
       issueHref: inboundMailIssueHref(signal, company.CompanyID),

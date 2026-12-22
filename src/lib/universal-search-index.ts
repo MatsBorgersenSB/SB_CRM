@@ -7,6 +7,7 @@ import type { InventoryDb } from "@/lib/inventory-data";
 import { buildRelationshipMemory } from "@/lib/relationship-memory";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { buildAttentionItems } from "@/lib/smart-attention-engine";
+import { findCompanyForDeal } from "@/lib/opportunity-intelligence-engine";
 import { resolveAttentionActions } from "@/lib/attention-action-resolver";
 import { formatCompanyLocation } from "@/types/company";
 import {
@@ -102,10 +103,6 @@ function item(
   );
   const { keywords: _keywords, ...rest } = partial;
   return { ...rest, searchText };
-}
-
-function findCompanyForDeal(dealId: string, companies: Company[]): Company | undefined {
-  return companies.find((c) => c.pipelineIds.includes(dealId));
 }
 
 function isOpenOpportunity(deal: PipelineRow | undefined): boolean {
@@ -223,7 +220,7 @@ function buildDealItems(
   activities: Activity[],
 ): SearchIndexItem[] {
   return pipelines.map((deal) => {
-    const company = findCompanyForDeal(deal.id, companies);
+    const company = findCompanyForDeal(deal.id, companies, deal);
     const last = lastForDeal(deal.id, activities);
 
     return item({
@@ -343,7 +340,13 @@ function buildDocumentItems(
               row.code === record.OwnerCompanyId,
           )
         : undefined) ??
-      (record.DealId ? findCompanyForDeal(record.DealId, companies) : undefined);
+      (record.DealId
+        ? findCompanyForDeal(
+            record.DealId,
+            companies,
+            pipelines.find((row) => row.id === record.DealId || row.code === record.DealId),
+          )
+        : undefined);
     const last = record.DealId
       ? lastForDeal(record.DealId, activities)
       : company
@@ -388,7 +391,7 @@ function buildDocumentItems(
     const key = `${pipeline.id}::${pipeline.FileLeafRef}`;
     if (seen.has(key) || seen.has(pipeline.id)) continue;
 
-    const company = findCompanyForDeal(pipeline.id, companies);
+    const company = findCompanyForDeal(pipeline.id, companies, pipeline);
     const dealLast = lastForDeal(pipeline.id, activities);
     const companyLast = company
       ? lastForCompany(company.Title, activities)

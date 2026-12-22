@@ -6,6 +6,13 @@
 export const SMARTCRM_PRODUCTION_ORIGIN = "https://sb-crm-seven.vercel.app";
 export const SMARTCRM_PRODUCTION_HOST = "sb-crm-seven.vercel.app";
 
+/**
+ * Local SmartCRM must not share port 3000.
+ * Cursor/cloud forwards commonly occupy localhost:3000 with another app.
+ */
+export const SMARTCRM_LOCAL_PORT = 3100;
+export const SMARTCRM_LOCAL_ORIGIN = "http://localhost:3100";
+
 /** Retired Outlook hosting — if task panes load here, re-sideload the current manifest. */
 export const SMARTCRM_RETIRED_OUTLOOK_HOSTS = [
   "smart-crm-outlook-plugin-phi.vercel.app",

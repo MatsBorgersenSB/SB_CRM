@@ -12,6 +12,12 @@ type DestructiveConfirmPanelProps = {
   busyLabel?: string;
   tone?: "danger" | "neutral";
   asDialog?: boolean;
+  abortLabel?: string;
+  comment?: string;
+  onCommentChange?: (value: string) => void;
+  commentMinLength?: number;
+  commentPlaceholder?: string;
+  error?: string | null;
 };
 
 export function DestructiveConfirmPanel({
@@ -24,7 +30,15 @@ export function DestructiveConfirmPanel({
   busyLabel = "Deleting…",
   tone = "danger",
   asDialog = false,
+  abortLabel = "Cancel",
+  comment,
+  onCommentChange,
+  commentMinLength = 0,
+  commentPlaceholder,
+  error,
 }: DestructiveConfirmPanelProps) {
+  const commentReady =
+    !onCommentChange || (comment ?? "").trim().length >= commentMinLength;
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!asDialog) return;
@@ -73,10 +87,34 @@ export function DestructiveConfirmPanel({
     <div ref={asDialog ? dialogRef : undefined} role={asDialog ? "dialog" : undefined} aria-modal={asDialog ? true : undefined} aria-labelledby={asDialog ? "set-aside-title" : undefined} className={plate}>
       <p id={asDialog ? "set-aside-title" : undefined} className="text-xs font-semibold text-carbon-blue">{title}</p>
       <p className="mt-1 text-[12px] text-carbon-blue/60">{message}</p>
+      {onCommentChange ? (
+        <label className="mt-3 block">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-carbon-blue/60">
+            Reason (required)
+          </span>
+          <textarea
+            value={comment ?? ""}
+            onChange={(event) => onCommentChange(event.target.value)}
+            rows={2}
+            disabled={loading}
+            placeholder={commentPlaceholder}
+            className="mt-1.5 w-full resize-none border border-carbon-blue/12 bg-white px-2.5 py-2 text-[13px] text-carbon-blue placeholder:text-carbon-blue/50 focus:border-upcycle-orange/50 focus:outline-none disabled:opacity-60"
+          />
+          {commentMinLength > 0 ? (
+            <span className="mt-1 block text-[10px] text-carbon-blue/60">
+              At least {commentMinLength} characters
+              {(comment ?? "").trim().length > 0
+                ? ` · ${(comment ?? "").trim().length}`
+                : ""}
+            </span>
+          ) : null}
+        </label>
+      ) : null}
+      {error ? <p className="mt-2 text-[12px] text-thermal-red">{error}</p> : null}
       <div className="mt-3 flex gap-2">
         <button
           type="button"
-          disabled={loading}
+          disabled={loading || !commentReady}
           onClick={() => void onConfirm()}
           className={confirmClass}
         >
@@ -88,7 +126,7 @@ export function DestructiveConfirmPanel({
           onClick={onCancel}
           className="border border-carbon-blue/15 px-3 py-1.5 text-[13px] font-semibold text-carbon-blue/70"
         >
-          Cancel
+          {abortLabel}
         </button>
       </div>
     </div>

@@ -429,7 +429,7 @@ export function computeOpportunityQualification(
   pipelines: PipelineRow[],
   commercialPackages: CommercialPackage[],
 ): OpportunityQualification {
-  const company = findCompanyForDeal(deal.id, companies);
+  const company = findCompanyForDeal(deal.id, companies, deal);
   const dealActivities = getActivitiesForDeal(activities, deal.id);
   const packages = commercialPackages.filter((p) => p.DealId === deal.id);
   const assessment = computeCommercialViability(

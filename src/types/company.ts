@@ -109,6 +109,11 @@ export type Company = {
   continent?: string | null;
   /** App-level relations — not SharePoint list columns */
   pipelineIds: string[];
+  /**
+   * Opportunities this company owns as the account (`Opportunity.companyId`).
+   * `pipelineIds` may also include deals where the company is only in play.
+   */
+  ownedPipelineIds?: string[];
   contacts: Contact[];
   /** Internal account notes */
   Notes?: string;

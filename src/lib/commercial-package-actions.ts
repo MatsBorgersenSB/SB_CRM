@@ -58,7 +58,7 @@ function buildExecutionExtras(
     },
   ];
 
-  const company = findCompanyForDeal(dealId, companies);
+  const company = findCompanyForDeal(dealId, companies, pipeline);
   if (company && company.contacts.length > 0) {
     extras.push({
       role: "attachment",

@@ -4,6 +4,7 @@ import {
   accountOwnerChanged,
   authUserToAccountOwner,
   enrichOwnerFromDirectory,
+  formatAccountOwnerDisplay,
   matchColleagueOwner,
   ownerIdFromPerson,
   personFromStoredOwnerId,
@@ -144,6 +145,11 @@ describe("accountOwnerChanged", () => {
       ),
       true,
     );
+  });
+
+  it("hides role tokens instead of showing them as a person", () => {
+    assert.equal(formatAccountOwnerDisplay({ Id: 0, Title: "role:superuser" }), null);
+    assert.equal(formatAccountOwnerDisplay({ Id: 1, Title: "Mats Borgersen" }), "Mats Borgersen");
   });
 
   it("is false when the same owner is saved again", () => {

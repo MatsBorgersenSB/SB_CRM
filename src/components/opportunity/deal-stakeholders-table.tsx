@@ -139,6 +139,7 @@ export function DealStakeholdersTable({
   const dealActivities = useMemo(() => getActivitiesForDeal(activities, dealId), [activities, dealId]);
   const company = useMemo(() => findCompanyForDeal(dealId, companies), [dealId, companies]);
 
+
   const availableContacts = useMemo(() => {
     const assigned = new Set(team.map((member) => member.contactId));
     return buildContactOptions(companies, assigned, company);
@@ -171,9 +172,14 @@ export function DealStakeholdersTable({
       const days = lastActivity ? daysSince(lastActivity.ActivityDate) : null;
       const projectRole = normalizeStakeholderRole(member.projectRole);
 
+      const ownerCompany = companies.find((entry) =>
+        entry.contacts.some((person) => person.ContactID === member.contactId),
+      );
+
       return {
         member,
-        companyId: company?.CompanyID ?? "",
+        companyId:
+          ownerCompany?.CompanyID ?? member.companyId ?? company?.CompanyID ?? "",
         role: projectRole || member.contact.JobTitle || member.contact.Role || "—",
         projectRole,
         influence: influenceLabel(member.contact.RelationshipLevel),
@@ -183,7 +189,7 @@ export function DealStakeholdersTable({
           : "No contact recorded",
       };
     });
-  }, [resolvedTeam, activities, dealId, dealActivities, company?.CompanyID]);
+  }, [resolvedTeam, activities, dealId, dealActivities, company?.CompanyID, companies]);
 
   const resolvedAssignRole = normalizeStakeholderRole(dealRole);
   const resolvedEditRole = normalizeStakeholderRole(editRole);

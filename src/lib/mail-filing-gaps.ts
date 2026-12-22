@@ -1,5 +1,6 @@
 import type { AttentionItem } from "@/types/attention-item";
 import type { Company } from "@/types/company";
+import { formatAccountOwnerDisplay } from "@/lib/company-owner";
 import { company360Href, companyMailHref } from "@/types/company-360";
 
 const MAX_ITEMS = 3;
@@ -60,7 +61,7 @@ export function buildMailFilingGapAttention(
           ? `${missing} attachment${missing === 1 ? "" : "s"} from “${cleanSubject(latest.subject)}” ${missing === 1 ? "is" : "are"} not in the record — a file the client sent could be missing when you need it.`
           : `${missing} attachments across ${mailCount} mails are not in the record — files the client sent could be missing when you need them.`,
       suggestedAiAction: "File the missing attachments",
-      ownerLabel: company.AccountOwner?.Title || undefined,
+      ownerLabel: formatAccountOwnerDisplay(company.AccountOwner) ?? undefined,
       dueDate: latest.sentAt,
       href: company360Href(company.CompanyID),
       issueHref: companyMailHref(company.CompanyID, latest.id),

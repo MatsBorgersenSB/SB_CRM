@@ -195,7 +195,7 @@ export function OpportunityMissionControl({
   // sell-to gate does not apply.
   const brief = useMemo(() => {
     if (isProductSale || !dealBriefApplies(pipeline)) return null;
-    const company = findCompanyForDeal(pipeline.id, companies);
+    const company = findCompanyForDeal(pipeline.id, companies, pipeline);
     if (
       resolveSalesMotion(pipeline).motion !== "boo" &&
       company &&
@@ -290,9 +290,9 @@ export function OpportunityMissionControl({
             documentCount={Math.max(dealDocuments.length, actionCounts?.documents ?? 0)}
             onReadDocuments={onReadDocuments}
             knownFieldIds={knownFieldIds}
-            country={findCompanyForDeal(pipeline.id, companies)?.Country?.Title}
+            country={findCompanyForDeal(pipeline.id, companies, pipeline)?.Country?.Title}
             feedstock={pipeline.targetFeedstock}
-            industry={findCompanyForDeal(pipeline.id, companies)?.Industry}
+            industry={findCompanyForDeal(pipeline.id, companies, pipeline)?.Industry}
             lean={isProductSale}
             brief={brief}
             queryPackSlot={

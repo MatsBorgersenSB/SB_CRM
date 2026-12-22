@@ -2,6 +2,8 @@
 
 These rules apply to all agent work in this repository.
 
+Local UI origin: `http://localhost:3100`. Never open `localhost:3000` for SmartCRM.
+
 ## What SmartCRM is
 
 SmartCRM is **not** a traditional CRM.

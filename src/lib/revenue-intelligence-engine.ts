@@ -198,7 +198,7 @@ function assessOpportunityRevenue(
   pipelines: PipelineRow[],
   commercialPackages: CommercialPackage[],
 ): OpportunityRevenueAssessment {
-  const company = findCompanyForDeal(deal.id, companies);
+  const company = findCompanyForDeal(deal.id, companies, deal);
   const packages = commercialPackages.filter((p) => p.DealId === deal.id);
   const qualification = computeOpportunityQualification(
     deal,
@@ -337,7 +337,7 @@ function buildMarketReturns(
 
   for (const opp of opportunities) {
     const deal = pipelines.find((p) => p.id === opp.dealId);
-    const company = deal ? findCompanyForDeal(deal.id, companies) : undefined;
+    const company = deal ? findCompanyForDeal(deal.id, companies, deal) : undefined;
     const market = company?.Country?.Title ?? company?.Industry ?? "Unassigned";
     const entry = byMarket.get(market) ?? { count: 0, potential: 0, probSum: 0 };
     entry.count += 1;

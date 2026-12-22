@@ -1137,6 +1137,7 @@ export const FILTER_TRANSPARENCY = {
     summary: "src/lib/workspace-filter-summary.ts",
   } as const,
   workspaces: [
+    "Today",
     "Companies",
     "Contacts",
     "Opportunities",

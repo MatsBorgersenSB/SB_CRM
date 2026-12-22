@@ -98,7 +98,10 @@ export function getLinkedCompaniesForDocument(
   if (byClientLookupCompany) return [byClientLookupCompany];
 
   const dealId = document.pipelineId ?? document.clientLookup;
-  const company = findCompanyForDeal(dealId, companies);
+  const pipeline = pipelines.find(
+    (row) => row.id === dealId || row.code === dealId,
+  );
+  const company = findCompanyForDeal(dealId, companies, pipeline);
   if (company) return [company];
 
   return companies.filter(

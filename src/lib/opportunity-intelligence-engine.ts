@@ -146,11 +146,59 @@ function parseActivityDate(value: string): Date {
   return new Date(normalized);
 }
 
+export type DealAccountRef = Pick<
+  PipelineRow,
+  "id" | "code" | "ClientLookup" | "linkedCompanyIds"
+>;
+
+function dealAccountKeys(
+  dealId: string,
+  deal?: DealAccountRef | null,
+): string[] {
+  const keys = new Set<string>();
+  for (const value of [dealId, deal?.id, deal?.code]) {
+    const trimmed = value?.trim();
+    if (trimmed) keys.add(trimmed);
+  }
+  return [...keys];
+}
+
+function companyHasDealKey(
+  ids: string[] | undefined,
+  keys: string[],
+): boolean {
+  if (!ids?.length || keys.length === 0) return false;
+  return keys.some((key) => ids.includes(key));
+}
+
+function normalizeAccountName(value: string | undefined): string {
+  return (value ?? "").trim().toLowerCase();
+}
+
+/** Resolve the opportunity account. Prefer the owning client over companies merely in play. */
 export function findCompanyForDeal(
   dealId: string,
   companies: Company[],
+  deal?: DealAccountRef | null,
 ): Company | undefined {
-  return companies.find((c) => c.pipelineIds.includes(dealId));
+  const keys = dealAccountKeys(dealId, deal);
+
+  const owner = companies.find((company) =>
+    companyHasDealKey(company.ownedPipelineIds, keys),
+  );
+  if (owner) return owner;
+
+  const clientName = normalizeAccountName(deal?.ClientLookup);
+  if (clientName) {
+    const byName = companies.find(
+      (company) => normalizeAccountName(company.Title) === clientName,
+    );
+    if (byName) return byName;
+  }
+
+  return companies.find((company) =>
+    companyHasDealKey(company.pipelineIds, keys),
+  );
 }
 
 function activitiesInWindow(activities: Activity[], start: number, end: number): Activity[] {
@@ -710,7 +758,7 @@ export function computeOpportunityIntelligence(
   activities: Activity[],
   pipelines: PipelineRow[],
 ): OpportunityIntelligence {
-  const company = findCompanyForDeal(deal.id, companies);
+  const company = findCompanyForDeal(deal.id, companies, deal);
   const dealActivities = getDealActivities(activities, deal.id);
   const sorted = [...dealActivities].sort(
     (a, b) =>
@@ -842,7 +890,7 @@ export function explainOpportunityWinProbability(
     activities,
     pipelines,
   );
-  const company = findCompanyForDeal(deal.id, companies);
+  const company = findCompanyForDeal(deal.id, companies, deal);
   const dealActivities = getDealActivities(activities, deal.id);
   const stakeholders = countStakeholders(dealActivities, company);
   const relationshipScore =

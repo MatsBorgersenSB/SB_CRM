@@ -9,6 +9,10 @@ import {
   dedupeAttentionByCompany,
   dedupeByCompany,
   dedupeQueueByCompany,
+  attentionDoLabel,
+  humanizeAttentionFact,
+  isUnknownAttention,
+  partitionTodayAttention,
 } from "./attention-focus";
 import type { Activity } from "@/types/activity";
 import {
@@ -129,6 +133,17 @@ describe("quiet rows on Today", () => {
       "Quiet",
     );
     assert.equal(
+      attentionStatusLabel(
+        item({
+          id: "nba",
+          ruleId: "schedule_follow_up_call",
+          severity: "needs_attention",
+          recommendation: "Last contact 90 days ago — relationship is cooling.",
+        }),
+      ),
+      "Quiet",
+    );
+    assert.equal(
       attentionStatusLabel(item({ id: "p", ruleId: "overdue_followup", severity: "urgent" })),
       "Urgent",
     );
@@ -164,6 +179,26 @@ describe("quiet rows on Today", () => {
     );
   });
 
+  it("puts a decision above a quiet relationship", () => {
+    const rows = sortAttentionItems([
+      item({
+        id: "quiet",
+        ruleId: "no_recent_contact",
+        severity: "needs_attention",
+        daysSinceContact: 120,
+      }),
+      item({
+        id: "deal",
+        ruleId: "stalled_opportunity",
+        severity: "needs_attention",
+      }),
+    ]);
+    assert.deepEqual(
+      rows.map((row) => row.id),
+      ["deal", "quiet"],
+    );
+  });
+
   it("says the subtitle in the order the rows use", () => {
     assert.equal(
       attentionSortLine([
@@ -189,6 +224,88 @@ describe("dedupeByCompany", () => {
       { id: "p3" },
     ]);
     assert.deepEqual(rows.map((row) => row.id), ["p1", "p3"]);
+  });
+});
+
+describe("unknowns stay off the Today decision queue", () => {
+  it("treats missing facts as unknowns and keeps mail and promises as decisions", () => {
+    assert.equal(isUnknownAttention({ ruleId: "classify_relationship" }), true);
+    assert.equal(isUnknownAttention({ ruleId: "no_activity" }), true);
+    assert.equal(isUnknownAttention({ ruleId: "supplier_follow_through" }), true);
+    assert.equal(isUnknownAttention({ ruleId: "recent_inbound_mail" }), false);
+    assert.equal(isUnknownAttention({ ruleId: "overdue_followup" }), false);
+    const split = partitionTodayAttention([
+      item({ id: "mail", ruleId: "recent_inbound_mail" }),
+      item({ id: "role", ruleId: "classify_relationship" }),
+    ]);
+    assert.deepEqual(
+      split.decisions.map((row) => row.id),
+      ["mail"],
+    );
+    assert.deepEqual(
+      split.unknowns.map((row) => row.id),
+      ["role"],
+    );
+  });
+});
+
+describe("human Today copy", () => {
+  it("strips health scores and keeps a person's name on the verb", () => {
+    assert.equal(
+      humanizeAttentionFact(
+        "Commercial target with 1 contact and no active sales opportunity — clarify whether a deal should exist (health 75/100).",
+      ),
+      "Commercial target with 1 contact and no active sales opportunity — clarify whether a deal should exist.",
+    );
+    assert.doesNotMatch(
+      humanizeAttentionFact(
+        "Last contact 90 days ago — relationship is cooling. Re-establish cadence before score drops further.",
+      ),
+      /score drops/,
+    );
+    assert.equal(
+      attentionDoLabel(
+        item({
+          id: "c",
+          ruleId: "no_activity",
+          objectType: "Contact",
+          sourceObjectName: "Alexandre Chambellan",
+          companyName: "FjordFilter",
+          suggestedAiAction: "Draft Email",
+        }),
+      ),
+      "Write to Alexandre Chambellan",
+    );
+    assert.equal(
+      attentionDoLabel(
+        item({
+          id: "d",
+          ruleId: "stalled_opportunity",
+          suggestedAiAction: "Re-engage Stalled Opportunity",
+        }),
+      ),
+      "Restart this deal",
+    );
+    assert.equal(
+      attentionDoLabel(
+        item({
+          id: "risk",
+          ruleId: "risk_threshold_exceeded",
+          suggestedAiAction: "Re-engage Stalled Opportunity",
+        }),
+      ),
+      "Restart this deal",
+    );
+    assert.equal(
+      attentionStatusLabel(
+        item({
+          id: "cool",
+          ruleId: "risk_threshold_exceeded",
+          recommendation: "Last contact 98 days ago — the relationship is cooling.",
+        }),
+      ),
+      "Quiet",
+    );
   });
 });
 

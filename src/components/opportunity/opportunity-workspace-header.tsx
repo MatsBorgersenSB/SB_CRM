@@ -83,7 +83,7 @@ export function OpportunityWorkspaceHeader({
   onPipelinePatch?: (patch: Partial<PipelineRow>) => Promise<void>;
   onOpportunityDelete?: () => Promise<void>;
 }) {
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
   const stageLabel = opportunityStageLabel(pipeline, commercialPackages);
   const owner = resolveOpportunityOwner(pipeline, company);
   const ownerOptions = buildAssignableOwnerOptions(companies);

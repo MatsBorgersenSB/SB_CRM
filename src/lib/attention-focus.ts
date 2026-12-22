@@ -47,15 +47,23 @@ export function dedupeQueueByCompany(queue: AttentionQueue): AttentionQueue {
 
 /** Second line under the Today headline — only what the headline does not already say. */
 export function attentionSummaryLine(queue: AttentionQueue): string | undefined {
-  const urgent = queue.urgent.length;
-  const needs = queue.needs_attention.length;
+  const urgent = queue.urgent.filter((row) => !isQuietRelationship(row)).length;
+  const needs = queue.needs_attention.filter((row) => !isQuietRelationship(row)).length;
   const waiting = queue.waiting.length;
+  const quiet = [...queue.urgent, ...queue.needs_attention, ...queue.waiting].filter((row) =>
+    isQuietRelationship(row),
+  ).length;
   const parts: string[] = [];
   const overdue = queue.urgent.filter((row) => row.ruleId === "overdue_followup").length;
   if (overdue > 0) {
     parts.push(`${overdue} ${overdue === 1 ? "is an overdue commitment" : "are overdue commitments"}`);
   }
   if (urgent > 0 && needs > 0) parts.push(`${needs} more need attention soon`);
+  if ((urgent > 0 || needs > 0) && quiet > 0) {
+    parts.push(
+      quiet === 1 ? "1 relationship has gone quiet" : `${quiet} relationships have gone quiet`,
+    );
+  }
   if (waiting > 0) {
     parts.push(
       `${waiting} waiting on someone else`,
@@ -64,25 +72,111 @@ export function attentionSummaryLine(queue: AttentionQueue): string | undefined 
   return parts.length > 0 ? `${parts.join(" · ")}.` : undefined;
 }
 
+const UNKNOWN_RULES = new Set([
+  "classify_relationship",
+  "supplier_follow_through",
+  "no_activity",
+  "make_first_contact",
+  "add_primary_contact",
+]);
+
+/** Missing facts and empty records — Companies work, not a Today decision. */
+export function isUnknownAttention(item: Pick<AttentionItem, "ruleId">): boolean {
+  return UNKNOWN_RULES.has(item.ruleId);
+}
+
+export function partitionTodayAttention(items: AttentionItem[]): {
+  decisions: AttentionItem[];
+  unknowns: AttentionItem[];
+} {
+  const decisions: AttentionItem[] = [];
+  const unknowns: AttentionItem[] = [];
+  for (const item of items) {
+    if (isUnknownAttention(item)) unknowns.push(item);
+    else decisions.push(item);
+  }
+  return { decisions, unknowns };
+}
+
+/** Strip engine scores and sentinel clocks from the sentence a person reads. */
+export function humanizeAttentionFact(text: string): string {
+  return text
+    .replace(/\s*\(health \d+\/100\)/gi, "")
+    .replace(/\bhealth score \d+\/100\b/gi, "the relationship")
+    .replace(/\s*—\s*trust and health score at risk\.?/gi, " — keeping it protects our credibility.")
+    .replace(/\s*Re-establish cadence before score drops further\.?/gi, "")
+    .replace(/\bbefore health score erodes\.?/gi, "before the work slips")
+    .replace(/\b999\+?\s*days without deal activity\b/gi, "no deal activity recorded")
+    .replace(/\b999\+?\s*days\b/gi, "no recorded activity")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/** Visible verb. Names stay capitalized. */
+export function attentionDoLabel(
+  item: Pick<
+    AttentionItem,
+    "ruleId" | "suggestedAiAction" | "objectType" | "sourceObjectName" | "companyName"
+  >,
+): string {
+  const who = attentionWho(item);
+  const action = item.suggestedAiAction.trim();
+  const lower = action.toLowerCase();
+  if (item.ruleId === "recent_inbound_mail" || item.ruleId === "mail_filing_gap") {
+    return sentenceCaseAction(action);
+  }
+  if (lower.includes("draft email") || lower.includes("send email")) {
+    return who.person ? `Write to ${who.person}` : "Write the first email";
+  }
+  if (lower.includes("re-engage") || lower.includes("reengage")) return "Restart this deal";
+  if (item.ruleId === "stalled_opportunity" || item.ruleId === "reengage_stalled_opportunity") {
+    if (lower.includes("log first")) return "Log the first conversation";
+    if (lower.includes("log next")) return "Log the next step";
+  }
+  if (lower.includes("schedule follow-up") || lower.includes("schedule follow up")) {
+    return who.person ? `Call ${who.person}` : "Schedule a call";
+  }
+  if (item.ruleId === "create_new_opportunity" || lower.includes("create new opportunity")) {
+    return "Decide if a deal should exist";
+  }
+  if (item.ruleId === "add_primary_contact" || lower.includes("add primary contact")) {
+    return "Add a person";
+  }
+  if (lower.includes("log first interaction")) return "Log the first conversation";
+  return sentenceCaseAction(action);
+}
+
 /** Cooling calls are quiet relationships, not decisions. */
-export function isQuietRelationship(ruleId: string): boolean {
-  return ruleId === "no_recent_contact" || ruleId === "maintain_momentum";
+export function isQuietRelationship(
+  item: string | Pick<AttentionItem, "ruleId" | "recommendation">,
+  recommendation?: string,
+): boolean {
+  const ruleId = typeof item === "string" ? item : item.ruleId;
+  const text = typeof item === "string" ? recommendation : item.recommendation;
+  if (ruleId === "no_recent_contact" || ruleId === "maintain_momentum") return true;
+  if (/cooling/i.test(text ?? "") && /days ago|days since|last contact/i.test(text ?? "")) {
+    return true;
+  }
+  if (ruleId !== "schedule_follow_up_call") return false;
+  return /cooling|days ago|days since/i.test(text ?? "");
 }
 
 /** The word on the row. Quiet relationships are not urgent. */
-export function attentionStatusLabel(item: Pick<AttentionItem, "ruleId" | "severity">): string {
-  if (isQuietRelationship(item.ruleId)) return "Quiet";
+export function attentionStatusLabel(
+  item: Pick<AttentionItem, "ruleId" | "severity" | "recommendation">,
+): string {
+  if (isQuietRelationship(item)) return "Quiet";
   return ATTENTION_SEVERITY_LABELS[item.severity];
 }
 
 /** The sentence under the Today title. It names the order the rows actually use. */
 export function attentionSortLine(items: AttentionItem[]): string {
   const quietUndated = items.some(
-    (item) => isQuietRelationship(item.ruleId) && !item.dueDate,
+    (item) => isQuietRelationship(item) && !item.dueDate,
   );
   const commitment = items.some((item) => isCommitmentItem(item));
   const other = items.some(
-    (item) => !isCommitmentItem(item) && !isQuietRelationship(item.ruleId),
+    (item) => !isCommitmentItem(item) && !isQuietRelationship(item),
   );
   if (quietUndated && !commitment && !other) {
     return "Sorted by days since contact.";

@@ -31,7 +31,7 @@ async function prismaRegistryAvailable(): Promise<boolean> {
 }
 
 const opportunityInclude = {
-  company: { select: { id: true, name: true } },
+  company: { select: { id: true, name: true, code: true } },
 } as const;
 
 async function loadMappedOpportunity(id: string): Promise<PipelineRow> {

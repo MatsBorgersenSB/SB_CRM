@@ -108,9 +108,15 @@ export function WorkspaceTableBodyRow({
 export function WorkspaceTableBodyCell({
   children,
   className = "",
+  colSpan,
 }: {
   children: ReactNode;
   className?: string;
+  colSpan?: number;
 }) {
-  return <td className={`${WORKSPACE_TABLE_BODY_CELL_CLASS} ${className}`}>{children}</td>;
+  return (
+    <td colSpan={colSpan} className={`${WORKSPACE_TABLE_BODY_CELL_CLASS} ${className}`}>
+      {children}
+    </td>
+  );
 }

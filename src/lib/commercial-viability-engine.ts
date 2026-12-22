@@ -688,7 +688,7 @@ export function computeCommercialViability(
   pipelines: PipelineRow[],
   commercialPackages: CommercialPackage[],
 ): CommercialViabilityAssessment {
-  const company = findCompanyForDeal(deal.id, companies);
+  const company = findCompanyForDeal(deal.id, companies, deal);
   const dealActivities = getActivitiesForDeal(activities, deal.id);
   const packages = packagesForDeal(commercialPackages, deal.id);
   const intel = computeOpportunityIntelligence(deal, companies, activities, pipelines);

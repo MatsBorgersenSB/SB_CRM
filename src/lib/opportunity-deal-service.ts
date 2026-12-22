@@ -329,7 +329,7 @@ export async function listPrismaOpportunitiesResponse(
       orderBy: { updatedAt: "desc" },
       take,
       include: {
-        company: { select: { id: true, name: true } },
+        company: { select: { id: true, name: true, code: true } },
       },
     });
 

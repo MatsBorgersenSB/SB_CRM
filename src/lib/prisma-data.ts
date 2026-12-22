@@ -111,7 +111,7 @@ export const OPPORTUNITY_LIST_SELECT = {
   sharepointFolderId: true,
   sharepointFolderUrl: true,
   sharepointFolderPath: true,
-  company: { select: { id: true, name: true } },
+  company: { select: { id: true, name: true, code: true } },
 } as const;
 
 /** Growth skills need understanding, description, and closed outcomes. */

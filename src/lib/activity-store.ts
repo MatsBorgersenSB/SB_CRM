@@ -33,6 +33,9 @@ export function isPrismaActivityStore(): boolean {
   const mode = process.env.ACTIVITY_STORE?.trim().toLowerCase();
   if (mode === "json") return false;
   if (mode === "prisma") return true;
+  // Local UI with a live registry must read the same store as companies.
+  // JSON seed activities belong to seed companies and disappear from Today.
+  if (process.env.DATABASE_URL || process.env.DIRECT_URL) return true;
   return !shouldFallbackToJsonPortfolio();
 }
 
@@ -531,11 +534,20 @@ async function resolveLinks(input: CreateActivityInput) {
 
 export async function listActivities(): Promise<Activity[]> {
   if (!isPrismaActivityStore()) return readJsonActivities();
-  const rows = await getPrisma().activity.findMany({
-    select: rowSelect,
-    orderBy: [{ startDate: "desc" }, { seq: "desc" }],
-  });
-  return rows.map(rowToActivity);
+  try {
+    const rows = await getPrisma().activity.findMany({
+      select: rowSelect,
+      orderBy: [{ startDate: "desc" }, { seq: "desc" }],
+    });
+    return rows.map(rowToActivity);
+  } catch (error) {
+    if (!shouldFallbackToJsonPortfolio()) throw error;
+    console.warn(
+      "[activity-store] Prisma activities unavailable; using JSON fallback",
+      error instanceof Error ? error.message : error,
+    );
+    return readJsonActivities();
+  }
 }
 
 /**

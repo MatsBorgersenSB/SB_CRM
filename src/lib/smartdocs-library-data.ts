@@ -19,7 +19,7 @@ function seedFromPipeline(
   if (!pipeline.FileLeafRef?.trim()) return null;
 
   const parsed = parseSmartDocsFilename(pipeline.FileLeafRef);
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
   const context = inferCommercialStage(pipeline, packages);
   const docCategory = normalizeSmartDocCategory(
     parsed?.DocCategory ?? pipeline.DocCategory ?? "General",
@@ -80,7 +80,7 @@ export function buildDefaultSmartDocsLibrary(
       if (!pipeline) continue;
 
       const parsed = parseSmartDocsFilename(member.fileName);
-      const company = findCompanyForDeal(pipeline.id, companies);
+      const company = findCompanyForDeal(pipeline.id, companies, pipeline);
       const docCategory = normalizeSmartDocCategory(
         member.DocCategory ?? parsed?.DocCategory ?? "Sales & Marketing",
       );

@@ -8,7 +8,10 @@ import {
   resolveActivityCompany,
 } from "@/lib/activity-utils";
 import type { NextBestAction } from "@/lib/next-best-action-engine";
-import { computeOpportunityIntelligence } from "@/lib/opportunity-intelligence-engine";
+import {
+  computeOpportunityIntelligence,
+  findCompanyForDeal,
+} from "@/lib/opportunity-intelligence-engine";
 import { computeRelationshipHealth } from "@/lib/relationship-health-engine";
 import { daysBetween, formatLastContact } from "@/lib/relative-time";
 import { laterIso } from "@/lib/contact-360-verdict";
@@ -24,6 +27,7 @@ import type {
   AttentionObjectType,
   AttentionQueue,
   AttentionSeverity,
+  AttentionStoredMail,
 } from "@/types/attention-item";
 import { isQuietRelationship } from "@/lib/attention-focus";
 import {
@@ -57,6 +61,7 @@ import {
 } from "@/lib/mail-filing-gaps";
 import { formatAccountOwnerDisplay } from "@/lib/company-owner";
 import { resolveOpportunityOwner } from "@/lib/opportunity-owner";
+import { COMMITMENT_ACTION_LABEL } from "@/lib/commitment-mail-evidence";
 import type { SharePointPerson } from "@/types/company";
 
 const STALLED_DAYS = 21;
@@ -80,6 +85,8 @@ export type AttentionEngineContext = {
   inboundMail?: InboundMailAttentionSignal[];
   /** Mail whose attachments are not fully filed (correspondence control). */
   mailFilingGaps?: MailFilingGapSignal[];
+  /** Stored CRM mail keyed by activity id — evidence for commitments. */
+  storedMailByActivityId?: Record<string, AttentionStoredMail>;
 };
 
 function parseActivityDate(value: string): Date {
@@ -97,10 +104,6 @@ function isDueToday(activity: Activity): boolean {
     startOfDay(new Date(activity.NextActionDate)).getTime() ===
     startOfDay(new Date()).getTime()
   );
-}
-
-function findCompanyForDeal(dealId: string, companies: Company[]): Company | undefined {
-  return companies.find((c) => c.pipelineIds.includes(dealId));
 }
 
 function primaryContact(company: Company) {
@@ -129,6 +132,7 @@ function listedOwner(person: SharePointPerson | null | undefined): {
 function attentionCompany(
   item: AttentionItem,
   companies: Company[],
+  pipelines: PipelineRow[] = [],
 ): Company | undefined {
   if (item.companyId) {
     const match = companies.find(
@@ -148,7 +152,10 @@ function attentionCompany(
     );
   }
   if (item.objectType === "Opportunity") {
-    return findCompanyForDeal(item.sourceObjectId, companies);
+    const deal = pipelines.find(
+      (row) => row.id === item.sourceObjectId || row.code === item.sourceObjectId,
+    );
+    return findCompanyForDeal(item.sourceObjectId, companies, deal);
   }
   return undefined;
 }
@@ -175,14 +182,14 @@ function attachAttentionOwners(
 
     if (item.objectType === "Opportunity") {
       const deal = ctx.pipelines.find((row) => row.id === item.sourceObjectId);
-      const company = attentionCompany(item, ctx.companies);
+      const company = attentionCompany(item, ctx.companies, ctx.pipelines);
       if (deal) {
         const owner = listedOwner(resolveOpportunityOwner(deal, company));
         if (owner.ownerLabel) return { ...item, ...owner };
       }
     }
 
-    const company = attentionCompany(item, ctx.companies);
+    const company = attentionCompany(item, ctx.companies, ctx.pipelines);
     if (item.objectType === "Contact") {
       const person = company?.contacts.find(
         (row) => row.ContactID === item.sourceObjectId,
@@ -243,6 +250,7 @@ function buildActivityAttention(
   activities: Activity[],
   companies: Company[],
   companyId?: string,
+  storedMailByActivityId?: Record<string, AttentionStoredMail>,
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
 
@@ -255,6 +263,7 @@ function buildActivityAttention(
     if (companyId && company.CompanyID !== companyId) continue;
 
     const href = `/activities/${activity.ActivityID}`;
+    const storedMail = storedMailByActivityId?.[activity.ActivityID];
 
     if (isFollowUpOverdue(activity)) {
       const daysOverdue = activity.NextActionDate
@@ -266,13 +275,14 @@ function buildActivityAttention(
         sourceObjectName: activity.NextAction || activity.Subject,
         objectType: "Activity",
         severity: "urgent",
-        recommendation: `Commitment overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"} — trust and health score at risk.`,
-        suggestedAiAction: "Complete Overdue Commitment",
+        recommendation: `Commitment overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"} — keeping it protects our credibility.`,
+        suggestedAiAction: COMMITMENT_ACTION_LABEL,
         dueDate: activity.NextActionDate,
         href,
         companyId: company.CompanyID,
         companyName: company.Title,
         ruleId: "overdue_followup",
+        storedMail,
       });
     } else if (isDueToday(activity)) {
       pushItem(items, {
@@ -283,12 +293,13 @@ function buildActivityAttention(
         // Our own commitment due today is ours to act on — not "waiting on others".
         severity: "needs_attention",
         recommendation: "Due today — complete or reschedule before end of day.",
-        suggestedAiAction: activity.NextAction || "Complete commitment",
+        suggestedAiAction: COMMITMENT_ACTION_LABEL,
         dueDate: activity.NextActionDate,
         href,
         companyId: company.CompanyID,
         companyName: company.Title,
         ruleId: "due_today",
+        storedMail,
       });
     }
   }
@@ -360,7 +371,7 @@ function buildCompanyAttention(
         sourceObjectId: company.CompanyID,
         sourceObjectName: company.Title,
         objectType: "Company",
-        severity: daysSince >= 60 ? "urgent" : "needs_attention",
+        severity: "needs_attention",
         recommendation: `Last contact ${formatLastContact(lastTouchAt, daysSince)}. The relationship is cooling.`,
         suggestedAiAction: "Schedule Follow-Up Call",
         href: company360Href(company.CompanyID),
@@ -452,7 +463,7 @@ function buildContactAttention(
             sourceObjectName: getContactDisplayName(contact),
             objectType: "Contact",
             severity: "needs_attention",
-            recommendation: `No activity logged with ${getContactDisplayName(contact)} — stakeholder may be disengaged.`,
+            recommendation: `Nobody has spoken with ${getContactDisplayName(contact)} yet.`,
             suggestedAiAction: "Draft Email",
             href: contact360Href(contact.ContactID, company.CompanyID),
             companyId: company.CompanyID,
@@ -472,7 +483,7 @@ function buildContactAttention(
           sourceObjectId: contact.ContactID,
           sourceObjectName: getContactDisplayName(contact),
           objectType: "Contact",
-          severity: daysSince >= 60 ? "urgent" : "needs_attention",
+          severity: "needs_attention",
           recommendation: `Last interaction ${formatLastContact(lastTouchAt, daysSince)}. The relationship is cooling.`,
           suggestedAiAction: "Schedule Follow-Up Call",
           href: contact360Href(contact.ContactID, company.CompanyID),
@@ -500,7 +511,7 @@ function buildOpportunityAttention(
   const items: AttentionItem[] = [];
 
   for (const deal of pipelines) {
-    const company = findCompanyForDeal(deal.id, companies);
+    const company = findCompanyForDeal(deal.id, companies, deal);
     // Reality First — skip orphan opportunities with no live company.
     if (!company) continue;
     if (companyId && company.CompanyID !== companyId) continue;
@@ -652,7 +663,7 @@ function buildCommercialPackageAttention(
     // Reality First — skip packages tied to deleted/seed deals.
     if (!pipeline) continue;
 
-    const company = findCompanyForDeal(pkg.DealId, companies);
+    const company = findCompanyForDeal(pkg.DealId, companies, pipeline);
     if (!company) continue;
     if (companyId && company.CompanyID !== companyId) continue;
 
@@ -719,6 +730,7 @@ function isUnclassifiedSmartDoc(record: SmartDocLibraryRecord): boolean {
 function resolveSmartDocCompany(
   record: SmartDocLibraryRecord,
   companies: Company[],
+  pipelines: PipelineRow[] = [],
 ): Company | undefined {
   if (record.OwnerCompanyId) {
     const owner = record.OwnerCompanyId.trim().toLowerCase();
@@ -730,7 +742,10 @@ function resolveSmartDocCompany(
     if (byId) return byId;
   }
   if (record.DealId) {
-    return findCompanyForDeal(record.DealId, companies);
+    const pipeline = pipelines.find(
+      (row) => row.id === record.DealId || row.code === record.DealId,
+    );
+    return findCompanyForDeal(record.DealId, companies, pipeline);
   }
   const client = (record.ClientName ?? "").trim().toLowerCase();
   if (!client) return undefined;
@@ -768,7 +783,15 @@ function buildDocumentKnowledgeAttention(
   for (const doc of intelligence.knowledgeAtRisk.slice(0, 5)) {
     const company =
       (doc.document.pipelineId
-        ? findCompanyForDeal(doc.document.pipelineId, companies)
+        ? findCompanyForDeal(
+            doc.document.pipelineId,
+            companies,
+            pipelines.find(
+              (row) =>
+                row.id === doc.document.pipelineId ||
+                row.code === doc.document.pipelineId,
+            ),
+          )
         : undefined) ??
       companies.find((row) => {
         const lookup = (doc.document.clientLookup ?? "").trim().toLowerCase();
@@ -817,7 +840,7 @@ function buildDocumentKnowledgeAttention(
   let unclassifiedCount = 0;
   for (const record of smartDocs) {
     if (!isUnclassifiedSmartDoc(record)) continue;
-    const company = resolveSmartDocCompany(record, companies);
+    const company = resolveSmartDocCompany(record, companies, pipelines);
     if (companyId && company?.CompanyID !== companyId) continue;
     unclassifiedCount += 1;
     if (unclassifiedCount > 3) break;
@@ -966,7 +989,12 @@ export function buildAttentionItems(ctx: AttentionEngineContext): AttentionItem[
   };
 
   const raw = [
-    ...buildActivityAttention(scoped.activities, scoped.companies, scoped.companyId),
+    ...buildActivityAttention(
+      scoped.activities,
+      scoped.companies,
+      scoped.companyId,
+      scoped.storedMailByActivityId,
+    ),
     ...buildCompanyAttention(
       scoped.companies,
       scoped.pipelines,
@@ -1098,7 +1126,10 @@ export function buildDealAttentionItems(
   activities: Activity[],
   commercialPackages: CommercialPackage[],
 ): AttentionItem[] {
-  const company = findCompanyForDeal(dealId, companies);
+  const pipeline = pipelines.find(
+    (row) => row.id === dealId || row.code === dealId,
+  );
+  const company = findCompanyForDeal(dealId, companies, pipeline);
   const accountOwner = company?.AccountOwner?.Title;
 
   return buildAttentionItems({
@@ -1131,21 +1162,23 @@ export function countOpenAttention(items: AttentionItem[]): number {
 }
 
 export function topAttentionHeadline(queue: AttentionQueue): string {
-  const urgent = queue.urgent.length;
-  const needs = queue.needs_attention.length;
+  const urgent = queue.urgent.filter((item) => !isQuietRelationship(item)).length;
+  const needs = queue.needs_attention.filter((item) => !isQuietRelationship(item)).length;
   const waiting = queue.waiting.length;
-  const quiet = queue.urgent.filter((item) => isQuietRelationship(item.ruleId)).length;
+  const quiet = [...queue.urgent, ...queue.needs_attention, ...queue.waiting].filter((item) =>
+    isQuietRelationship(item),
+  ).length;
 
-  if (urgent > 0 && quiet === urgent) {
-    return urgent === 1
-      ? "1 relationship has gone quiet."
-      : `${urgent} relationships have gone quiet.`;
-  }
   if (urgent > 0) {
     return urgent === 1 ? "1 needs attention now." : `${urgent} need attention now.`;
   }
   if (needs > 0) {
     return needs === 1 ? "1 needs attention today." : `${needs} need attention today.`;
+  }
+  if (quiet > 0) {
+    return quiet === 1
+      ? "1 relationship has gone quiet."
+      : `${quiet} relationships have gone quiet.`;
   }
   if (waiting > 0) {
     return `${waiting} waiting on someone else.`;

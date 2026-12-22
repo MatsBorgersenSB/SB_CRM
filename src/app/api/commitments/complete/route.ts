@@ -14,13 +14,16 @@ import {
   SessionActorError,
   sessionActorToAuditInput,
 } from "@/lib/security/session-actor";
+import { COPILOT_DISMISS_NOTE_MIN } from "@/lib/smartassist-copilot-dismiss-constants";
 import { sharePointErrorResponse } from "@/services/sharepoint/server/api-utils";
 import { SharePointServiceError } from "@/services/sharepoint/client/errors";
 import { getServerSharePointServices } from "@/services/sharepoint/factory";
 import type { Activity } from "@/types/activity";
 
 function parseMode(value: unknown): CompleteCommitmentMode {
-  return value === "reschedule" ? "reschedule" : "complete";
+  if (value === "reschedule") return "reschedule";
+  if (value === "cancel") return "cancel";
+  return "complete";
 }
 
 function isIsoDate(value: string): boolean {
@@ -64,14 +67,32 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  const outcomeNote = body.outcomeNote?.trim() ?? "";
+  if (mode === "cancel" && outcomeNote.length < COPILOT_DISMISS_NOTE_MIN) {
+    return NextResponse.json(
+      {
+        error: `Cancel needs a short reason (at least ${COPILOT_DISMISS_NOTE_MIN} characters).`,
+      },
+      { status: 400 },
+    );
+  }
 
   try {
     const { activities } = getServerSharePointServices();
     const existing = (await activities.getById(activityId)) as Activity;
 
     if (existing.ActionStatus === "Cancelled") {
+      if (mode === "cancel") {
+        return NextResponse.json({ activity: existing, mode });
+      }
       throw SharePointServiceError.conflict(
         "That commitment was cancelled — nothing to complete.",
+      );
+    }
+
+    if (mode === "cancel" && existing.ActionStatus === "Completed") {
+      throw SharePointServiceError.conflict(
+        "That commitment is already done — nothing to cancel.",
       );
     }
 
@@ -95,7 +116,12 @@ export async function POST(request: Request) {
 
     await logAuditEvent({
       ...sessionActorToAuditInput(actor),
-      action: mode === "reschedule" ? "COMMITMENT_RESCHEDULED" : "COMMITMENT_COMPLETED",
+      action:
+        mode === "reschedule"
+          ? "COMMITMENT_RESCHEDULED"
+          : mode === "cancel"
+            ? "COMMITMENT_CANCELLED"
+            : "COMMITMENT_COMPLETED",
       entityType: "Activity",
       entityId: activityId,
       ipAddress: clientIpFromRequest(request),

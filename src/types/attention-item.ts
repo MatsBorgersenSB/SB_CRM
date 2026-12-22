@@ -54,6 +54,19 @@ export type AttentionItem = {
   contactPhone?: string;
   /** Days since the last real contact. Set on quiet relationships so Today can order them. */
   daysSinceContact?: number;
+  /** Mail SmartCRM already stored for this commitment. Readable even when Outlook belongs to someone else. */
+  storedMail?: AttentionStoredMail;
+};
+
+/** Synced EmailMessageRecord evidence for a commitment. */
+export type AttentionStoredMail = {
+  id: string;
+  subject: string;
+  senderEmail: string;
+  recipientEmails: string[];
+  sentAt: string;
+  bodyPreview: string | null;
+  mailboxEmail: string | null;
 };
 
 export type AttentionActionKind =
@@ -151,6 +164,14 @@ export function isExternalAttentionHref(href: string): boolean {
 
 function attentionLane(item: AttentionItem): number {
   if (item.ruleId === "overdue_followup" || item.ruleId === "due_today") return 0;
+  if (
+    item.ruleId === "no_recent_contact" ||
+    item.ruleId === "maintain_momentum" ||
+    (item.ruleId === "schedule_follow_up_call" &&
+      /cooling|days ago|days since/i.test(item.recommendation))
+  ) {
+    return 2;
+  }
   return 1;
 }
 

@@ -93,7 +93,7 @@ export function AttentionActionButtons({
           <ActionMenuItem onClick={() => onNoAction(attentionItem)}>
             <span className="inline-flex items-center gap-1.5 text-carbon-blue/55">
               <SmartCRMIcon name="healthy" size="xs" />
-              Set aside
+              Cancel
             </span>
           </ActionMenuItem>
         </>

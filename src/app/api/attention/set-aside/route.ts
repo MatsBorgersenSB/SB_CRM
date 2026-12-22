@@ -9,9 +9,9 @@ import {
   requireSessionActor,
   SessionActorError,
 } from "@/lib/security/session-actor";
+import { COPILOT_DISMISS_NOTE_MIN } from "@/lib/smartassist-copilot-dismiss-constants";
 
 const PREFIX = "attention:";
-const NOTE = "Set aside from Today.";
 
 function attentionKey(id: string): string {
   return `${PREFIX}${id.trim()}`;
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     throw error;
   }
 
-  let body: { id?: string; userEmail?: string; userDisplayName?: string };
+  let body: { id?: string; note?: string; userEmail?: string; userDisplayName?: string };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -68,18 +68,27 @@ export async function POST(request: Request) {
   if (!id) {
     return NextResponse.json({ error: "An attention id is required." }, { status: 400 });
   }
+  const note = body.note?.trim() ?? "";
+  if (note.length < COPILOT_DISMISS_NOTE_MIN) {
+    return NextResponse.json(
+      {
+        error: `A short reason is required (at least ${COPILOT_DISMISS_NOTE_MIN} characters).`,
+      },
+      { status: 400 },
+    );
+  }
   try {
     // Ignore client-supplied userEmail / userDisplayName — scope to session actor.
     await recordCoPilotDismissal({
       suggestionKey: attentionKey(id),
-      note: NOTE,
+      note,
       actionKind: "set_aside",
       userEmail: actor.email,
       userDisplayName: actor.name,
     });
     return NextResponse.json({ id });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not save set-aside.";
+    const message = error instanceof Error ? error.message : "Could not save the cancel.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

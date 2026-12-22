@@ -110,7 +110,7 @@ function resolveCommercialActions(
   const transmission = latestPackage(packages, "transmission");
   const baseline = latestPackage(packages, "commercial_baseline");
   const sendableQuotation = transmission ? null : preferSendableQuotation(packages);
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
   const contact = company?.contacts[0];
   const defaultRecipient = contact
     ? contact.Email

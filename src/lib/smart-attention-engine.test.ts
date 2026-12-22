@@ -219,6 +219,66 @@ describe("attention owner / responsibility", () => {
     });
     const activityRow = items.find((item) => item.sourceObjectId === "ACT-OVERDUE");
     assert.equal(activityRow?.ownerLabel, "Hugo Jansson");
+    assert.equal(activityRow?.suggestedAiAction, "Mark done");
+  });
+
+  it("uses Mark done and attaches stored mail for a commitment due today", () => {
+    const person = contact({
+      ContactID: "CT-RISE",
+      FirstName: "Kai",
+      LastName: "Toven",
+      Email: "kai.toven@rise-pfi.no",
+    });
+    const rise = {
+      ...companyWithContact(person),
+      Title: "Rise PFI",
+      CompanyID: "CO-RISE",
+      code: "CO-RISE",
+    };
+    const today = new Date();
+    const due = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    const activity = {
+      id: 33,
+      ActivityID: "ACT-33",
+      ActivityType: "Task",
+      ActivityDate: `${due}T10:00:00.000Z`,
+      Subject: "Follow up: Walter Aker har delt mappen Bio4Metal Bilder med deg",
+      Summary: "Follow up",
+      ActivityDescription: "",
+      Company: { Id: rise.id, Title: rise.Title, CompanyID: rise.CompanyID },
+      Contact: null,
+      Deal: null,
+      ActivityOwner: { Id: 100, Title: "Walter Aker" },
+      ActionRequired: true,
+      NextAction: "Follow up: Walter Aker har delt mappen Bio4Metal Bilder med deg",
+      NextActionDate: due,
+      ActionStatus: "Open",
+      ActionOutcome: "",
+      OutlookMessageId: "mail-33",
+    } as unknown as Activity;
+
+    const items = buildAttentionItems({
+      companies: [rise],
+      pipelines: [],
+      activities: [activity],
+      commercialPackages: [],
+      storedMailByActivityId: {
+        "ACT-33": {
+          id: "mail-33",
+          subject: "Walter Aker har delt mappen Bio4Metal Bilder med deg",
+          senderEmail: "walter.aker@standard.bio",
+          recipientEmails: ["kai.toven@rise-pfi.no"],
+          sentAt: "2026-12-03T13:04:06.000Z",
+          bodyPreview: "Hej Kai, Här kommer bilder till Bio4Metal!",
+          mailboxEmail: "walter.aker@standard.bio",
+        },
+      },
+    });
+    const row = items.find((item) => item.sourceObjectId === "ACT-33");
+    assert.equal(row?.ruleId, "due_today");
+    assert.equal(row?.suggestedAiAction, "Mark done");
+    assert.equal(row?.storedMail?.id, "mail-33");
+    assert.equal(row?.storedMail?.mailboxEmail, "walter.aker@standard.bio");
   });
 
   it("lists the contact owner ahead of the company account owner on contact rows", () => {

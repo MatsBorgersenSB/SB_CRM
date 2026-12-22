@@ -61,7 +61,7 @@ export function buildOpportunityExecutionContext(
   commercialPackages: CommercialPackage[],
   understanding: OpportunityUnderstanding,
 ): OpportunityExecutionContext {
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
   const owner = resolveOpportunityOwner(pipeline, company);
 
   const contacts =

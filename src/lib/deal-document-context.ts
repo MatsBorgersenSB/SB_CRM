@@ -38,7 +38,7 @@ export function buildDealDocumentContext(
   packages: CommercialPackage[],
   createdAt: string = new Date().toISOString(),
 ): DealDocumentContext {
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
 
   const plNumber = opportunityPublicCode(pipeline);
 

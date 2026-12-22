@@ -34,7 +34,7 @@ export async function createDocumentSet(
     throw new Error(`Deal not found: ${dealId}`);
   }
 
-  const company = findCompanyForDeal(dealId, companies);
+  const company = findCompanyForDeal(dealId, companies, pipeline);
   const title =
     input.title?.trim() ||
     `${documentSetTypeLabel(input.kind)} — ${pipeline.assetName ?? dealId}`;

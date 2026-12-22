@@ -9,7 +9,7 @@ import {
   isFollowUpOverdue,
 } from "@/lib/activity-utils";
 
-export type CompleteCommitmentMode = "complete" | "reschedule";
+export type CompleteCommitmentMode = "complete" | "reschedule" | "cancel";
 
 export type CompleteCommitmentRequest = {
   /** Activity tracking id (ACT-…) or numeric id. */
@@ -104,6 +104,24 @@ export function buildCompleteCommitmentPatch(
       NextActionDate: nextDate,
       ActionRequired: true,
       ...(note ? { ActivityDescription: description } : {}),
+    };
+  }
+
+  if (input.mode === "cancel") {
+    const nextAction = existing.NextAction?.trim() ?? "";
+    const agreed = (existing.AgreedActions ?? []).map((action) => {
+      if (action.status === "Completed" || action.status === "Cancelled") return action;
+      if (nextAction && action.text.trim() === nextAction) {
+        return { ...action, status: "Cancelled" as const };
+      }
+      return action;
+    });
+    return {
+      ActionStatus: "Cancelled",
+      ActionRequired: false,
+      ActivityDescription: description,
+      ...(note && !existing.Summary?.trim() ? { Summary: note } : {}),
+      ...(agreed.length > 0 ? { AgreedActions: agreed } : {}),
     };
   }
 

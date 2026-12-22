@@ -71,7 +71,7 @@ function matchUnderstandingQuestion(
 }
 
 function buildContextSources(ctx: OpportunityAskContext): string[] {
-  const company = findCompanyForDeal(ctx.pipeline.id, ctx.companies);
+  const company = findCompanyForDeal(ctx.pipeline.id, ctx.companies, ctx.pipeline);
   const dealActivities = getActivitiesForDeal(ctx.activities, ctx.pipeline.id);
   const sources = [
     `Opportunity: ${ctx.pipeline.assetName} (${ctx.pipeline.id})`,
@@ -276,7 +276,7 @@ function answerFromUnderstandingQuestion(
 }
 
 function answerStakeholderQuestion(ctx: OpportunityAskContext): SmartAssistQueryResponse {
-  const company = findCompanyForDeal(ctx.pipeline.id, ctx.companies);
+  const company = findCompanyForDeal(ctx.pipeline.id, ctx.companies, ctx.pipeline);
   const team = ctx.pipeline.team ?? [];
   const decisionMaker = team.find((member) => /decision maker/i.test(member.projectRole));
 
@@ -617,7 +617,7 @@ export function answerOpportunityQuestion(
   }
 
   if (matchesAny(q, ["value", "deal size", "budget", "close", "stage", "owner"])) {
-    const company = findCompanyForDeal(ctx.pipeline.id, ctx.companies);
+    const company = findCompanyForDeal(ctx.pipeline.id, ctx.companies, ctx.pipeline);
     return buildQueryResponse(
       [
         `${ctx.pipeline.assetName} is at ${ctx.pipeline.status} stage with value ${formatDealValue(ctx.pipeline.currency, ctx.pipeline.salesValue)}.`,

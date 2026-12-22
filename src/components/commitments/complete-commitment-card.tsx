@@ -22,6 +22,10 @@ export type CompleteCommitmentCardProps = {
   commitment: PendingCommitmentView;
   density?: "default" | "outlook";
   className?: string;
+  hideDismiss?: boolean;
+  completeLabel?: string;
+  rescheduleLabel?: string;
+  completeButtonProps?: { "data-today-action"?: boolean };
   onCompleted?: () => void;
   onRescheduled?: (nextActionDate: string) => void;
   onDismissed?: () => void;
@@ -35,6 +39,10 @@ export function CompleteCommitmentCard({
   commitment,
   density = "default",
   className = "",
+  hideDismiss = false,
+  completeLabel = "Mark completed",
+  rescheduleLabel = "Reschedule",
+  completeButtonProps,
   onCompleted,
   onRescheduled,
   onDismissed,
@@ -171,10 +179,11 @@ export function CompleteCommitmentCard({
           type="button"
           disabled={busy !== null}
           onClick={() => void handleComplete()}
+          data-today-action={completeButtonProps?.["data-today-action"] ? "" : undefined}
           className="inline-flex items-center gap-1 border border-upcycle-orange bg-upcycle-orange px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Check className="size-3" strokeWidth={2.25} aria-hidden />
-          {busy === "complete" ? "Saving…" : "Mark completed"}
+          {busy === "complete" ? "Saving…" : completeLabel}
         </button>
 
         <button
@@ -184,7 +193,7 @@ export function CompleteCommitmentCard({
           className="inline-flex items-center gap-1 border border-carbon-blue/20 bg-white px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-carbon-blue/70 transition-colors hover:border-carbon-blue/35 hover:text-carbon-blue disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Calendar className="size-3" strokeWidth={2} aria-hidden />
-          {busy === "reschedule" ? "Saving…" : "Reschedule"}
+          {busy === "reschedule" ? "Saving…" : rescheduleLabel}
         </button>
 
         {showDatePicker ? (
@@ -202,6 +211,7 @@ export function CompleteCommitmentCard({
           />
         ) : null}
 
+        {hideDismiss ? null : (
         <button
           type="button"
           disabled={busy !== null}
@@ -211,6 +221,7 @@ export function CompleteCommitmentCard({
           <X className="size-3" strokeWidth={2} aria-hidden />
           Dismiss
         </button>
+        )}
       </div>
 
       {error ? <p className="mt-1.5 text-[12px] text-thermal-red">{error}</p> : null}

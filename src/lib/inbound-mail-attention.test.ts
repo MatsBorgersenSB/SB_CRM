@@ -75,7 +75,7 @@ describe("inbound mail attention", () => {
     assert.equal(items[0]?.severity, "urgent");
     assert.match(items[0]?.recommendation ?? "", /Jostein Smemo/);
     assert.match(items[0]?.recommendation ?? "", /G10 Tarkett flis/);
-    assert.equal(items[0]?.suggestedAiAction, "Read and decide next step");
+    assert.equal(items[0]?.suggestedAiAction, "Read the mail");
     assert.match(items[0]?.issueHref ?? "", /[?&]mail=/);
     assert.equal(attentionIssueHref(items[0]!), items[0]?.issueHref);
     const actions = resolveAttentionActions(items[0]!);

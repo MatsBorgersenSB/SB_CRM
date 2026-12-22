@@ -202,7 +202,7 @@ export function formatAccountOwnerDisplay(
   owner: SharePointPerson | null | undefined,
 ): string | null {
   const title = owner?.Title?.trim();
-  if (title && !/^\d+$/.test(title)) return title;
+  if (title && !/^\d+$/.test(title) && !/^role:/i.test(title)) return title;
   if (owner?.Id) {
     const known = STANDARD_BIO_USERS.find((user) => user.Id === owner.Id);
     if (known) return known.Title;

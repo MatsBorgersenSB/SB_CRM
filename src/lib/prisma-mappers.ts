@@ -79,7 +79,7 @@ type PrismaOpportunityWithCompany = Pick<
   sharepointFolderUrl?: string | null;
   sharepointFolderPath?: string | null;
   companyId?: string | null;
-  company?: Pick<PrismaCompany, "id" | "name"> | null;
+  company?: (Pick<PrismaCompany, "id" | "name"> & { code?: string | null }) | null;
 };
 
 /** Stable positive int from a UUID/string for SharePoint-shaped numeric ids. */
@@ -342,6 +342,7 @@ export function mapPrismaCompanyToApp(company: PrismaCompanyWithRelations): Comp
     countryCode: company.countryCode ?? null,
     continent: company.continent ?? null,
     pipelineIds: (company.opportunities ?? []).map((opportunity) => opportunity.id),
+    ownedPipelineIds: (company.opportunities ?? []).map((opportunity) => opportunity.id),
     contacts: (company.contacts ?? []).map((contact) => mapPrismaContactToApp(contact, lookup)),
     Notes: undefined,
     Tags: company.types,
@@ -392,11 +393,15 @@ function mapTeam(team: unknown): PipelineTeamMember[] {
 function mapLinkedCompanyIds(
   team: unknown,
   primaryCompanyId: string | null | undefined,
+  primaryCompanyCode?: string | null,
 ): string[] {
   const ids = new Set<string>();
   if (primaryCompanyId?.trim()) {
     ids.add(primaryCompanyId.trim());
     ids.add(toCompanyTrackingId(primaryCompanyId.trim()));
+  }
+  if (primaryCompanyCode?.trim()) {
+    ids.add(primaryCompanyCode.trim());
   }
   if (Array.isArray(team)) {
     for (const entry of team) {
@@ -515,6 +520,7 @@ export function mapPrismaOpportunityToPipelineRow(
     linkedCompanyIds: mapLinkedCompanyIds(
       opportunity.team,
       opportunity.companyId ?? opportunity.company?.id,
+      opportunity.company?.code,
     ),
     understanding: mapUnderstanding(opportunity.understanding),
     sharepointFolderId: opportunity.sharepointFolderId,

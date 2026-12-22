@@ -81,7 +81,7 @@ export function commercialPackageToDocumentSet(
   completenessScore?: number,
 ): DocumentSet {
   const pipeline = pipelines.find((row) => row.id === pkg.DealId);
-  const company = findCompanyForDeal(pkg.DealId, companies);
+  const company = findCompanyForDeal(pkg.DealId, companies, pipeline);
   const documentSetStatus = resolveDocumentSetStatus(pkg, completenessScore);
 
   return {

@@ -81,6 +81,7 @@ When two or more filters are active, **Clear All Filters** must be available.
 
 ### Covered workspaces (initial)
 
+- Today  
 - Companies  
 - Contacts  
 - Opportunities  

@@ -21,6 +21,7 @@ import {
   type RelationshipHealthStatus,
   type RelationshipTrend,
 } from "@/lib/relationship-health-engine";
+import { findCompanyForDeal } from "@/lib/opportunity-intelligence-engine";
 
 export type {
   RelationshipHealthStatus,
@@ -200,13 +201,6 @@ function getLastActivityForDeal(dealId: string, activities: Activity[]): Activit
     )[0];
 }
 
-function findCompanyForDeal(
-  dealId: string,
-  companies: Company[],
-): Company | undefined {
-  return companies.find((c) => c.pipelineIds.includes(dealId));
-}
-
 function buildFocusItems(
   activities: Activity[],
   pipelines: PipelineRow[],
@@ -260,7 +254,7 @@ function buildFocusItems(
   for (const deal of pipelines) {
     const weighted = deal.salesValue * (deal.probability / 100);
     if (weighted >= HIGH_VALUE_THRESHOLD) {
-      const company = findCompanyForDeal(deal.id, companies);
+      const company = findCompanyForDeal(deal.id, companies, deal);
       items.push({
         kind: "high_value_deal",
         id: `focus-deal-${deal.id}`,
@@ -281,7 +275,7 @@ function buildFocusItems(
       daysSince >= STALLED_DAYS &&
       !["Live Production", "Scheduled Maintenance"].includes(deal.status)
     ) {
-      const company = findCompanyForDeal(deal.id, companies);
+      const company = findCompanyForDeal(deal.id, companies, deal);
       items.push({
         kind: "stalled_deal",
         id: `focus-stalled-${deal.id}`,

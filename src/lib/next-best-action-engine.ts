@@ -309,7 +309,7 @@ export const NEXT_BEST_ACTION_RULES: NextBestActionRule[] = [
       return {
         id: `nba-overdue-${ctx.company.CompanyID}`,
         action: "Complete Overdue Commitment",
-        reason: `${inputs.overdueActions} overdue action${inputs.overdueActions === 1 ? "" : "s"} — "${label}" is damaging trust and health score (${inputs.healthScore}/100).`,
+        reason: `${inputs.overdueActions} overdue action${inputs.overdueActions === 1 ? "" : "s"} — "${label}" is still open.`,
         priority: "High",
         confidenceScore: inputs.overdueActions >= 2 ? 96 : 92,
         ruleId: "complete_overdue_commitment",
@@ -340,9 +340,9 @@ export const NEXT_BEST_ACTION_RULES: NextBestActionRule[] = [
         id: `nba-followup-${inputs.companyId}`,
         action: "Schedule Follow-Up Call",
         reason: cold
-          ? `Last contact ${inputs.lastContactDays} days ago — relationship is cooling. Re-establish cadence before score drops further.`
+          ? `Last contact ${inputs.lastContactDays} days ago — the relationship is cooling.`
           : atRisk
-            ? `Health score ${inputs.healthScore}/100 with ${inputs.lastContactDays} days since last touch — proactive outreach needed.`
+            ? `${inputs.lastContactDays} days since last touch — reach out before the relationship goes quiet.`
             : `Activity frequency declining — schedule a check-in within the week.`,
         priority: inputs.lastContactDays >= 60 || inputs.healthScore < 25 ? "High" : "Medium",
         confidenceScore: cold ? 90 : atRisk ? 86 : 78,
@@ -451,7 +451,7 @@ export const NEXT_BEST_ACTION_RULES: NextBestActionRule[] = [
       return {
         id: `nba-pipeline-${inputs.companyId}`,
         action: "Create New Opportunity",
-        reason: `Commercial target with ${inputs.contactCount} contact${inputs.contactCount === 1 ? "" : "s"} and no active sales opportunity — clarify whether a deal should exist${inputs.hasSignal ? ` (health ${inputs.healthScore}/100)` : ""}.`,
+        reason: `We have spoken with this company and no deal is tracked — decide whether a deal should exist.`,
         priority: inputs.healthScore >= 75 ? "Medium" : "Low",
         confidenceScore: inputs.healthScore >= 75 ? 76 : 68,
         ruleId: "create_new_opportunity",
@@ -504,7 +504,7 @@ export const NEXT_BEST_ACTION_RULES: NextBestActionRule[] = [
       return {
         id: `nba-risk-${inputs.companyId}`,
         action: "Schedule Follow-Up Call",
-        reason: `${inputs.riskSignalCount} risk signal${inputs.riskSignalCount === 1 ? "" : "s"} detected — clarify blockers and reset commitments before health score erodes.`,
+        reason: `${inputs.riskSignalCount} risk signal${inputs.riskSignalCount === 1 ? "" : "s"} detected — clarify blockers and reset commitments before the work slips.`,
         priority: inputs.healthScore < 50 ? "High" : "Medium",
         confidenceScore: Math.min(90, 70 + inputs.riskSignalCount * 5),
         ruleId: "address_risk_signals",

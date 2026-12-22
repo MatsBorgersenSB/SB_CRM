@@ -123,7 +123,7 @@ export type MailDeltaPage = {
 };
 
 function appBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3100").replace(/\/$/, "");
 }
 
 export function m365RedirectUri(): string {

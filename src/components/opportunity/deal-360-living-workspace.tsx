@@ -289,7 +289,7 @@ export function Deal360LivingWorkspace({
     }
   }, [pipeline.id, router]);
 
-  const company = findCompanyForDeal(pipeline.id, companies);
+  const company = findCompanyForDeal(pipeline.id, companies, pipeline);
 
   const rosterCompaniesForQueryPack = useMemo((): QueryPackRosterCompany[] => {
     const byId = new Map<string, QueryPackRosterCompany>();

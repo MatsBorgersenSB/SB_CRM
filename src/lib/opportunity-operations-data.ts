@@ -360,7 +360,7 @@ export function buildOpportunityOperationsWorkspace(
 
   const rows = active.map((deal, index) => {
     const intelligence = intelligences[index]!;
-    const company = findCompanyForDeal(deal.id, companies);
+    const company = findCompanyForDeal(deal.id, companies, deal);
     const row = buildRow(
       deal,
       intelligence,

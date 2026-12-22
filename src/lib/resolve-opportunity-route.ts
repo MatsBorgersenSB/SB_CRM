@@ -37,7 +37,7 @@ export async function findPrismaOpportunityByRouteKey(routeKey: string) {
             { name: { equals: key, mode: "insensitive" } },
           ],
         },
-        include: { company: { select: { id: true, name: true } } },
+        include: { company: { select: { id: true, name: true, code: true } } },
       }),
     );
   } catch (error) {

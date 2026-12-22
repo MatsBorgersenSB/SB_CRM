@@ -12,6 +12,10 @@ import {
 import type { MailFilingGapSignal } from "@/lib/mail-filing-gaps";
 import type { InboundMailAttentionSignal } from "@/lib/inbound-mail-attention";
 import { listPendingTenders } from "@/lib/tenders/queries";
+import { loadStoredMailForActivities } from "@/lib/commitment-mail-evidence-data";
+import { readAssignableStandardBioUsers } from "@/lib/standard-bio-users-server";
+import type { AttentionStoredMail } from "@/types/attention-item";
+import type { StandardBioUserRecord } from "@/types/user-access";
 import type { Activity } from "@/types/activity";
 import type { CommercialPackage } from "@/types/commercial-package";
 import type { Company } from "@/types/company";
@@ -68,6 +72,8 @@ export default async function Home() {
   const emptyInbound: InboundMailAttentionSignal[] = [];
   const emptyFilingGaps: MailFilingGapSignal[] = [];
   const emptyCorrespondence: CorrespondenceByCompanyId = {};
+  const emptyStoredMail: Record<string, AttentionStoredMail> = {};
+  const emptyUsers: StandardBioUserRecord[] = [];
 
   const focusPromise = withTimeout(
     settle(readLiveFocusContext(), EMPTY_FOCUS, "focus"),
@@ -90,7 +96,29 @@ export default async function Home() {
     ),
   );
 
-  const [focusFeed, smartDocsFeed, tendersFeed, inboundMailFeed, mailFilingGapsFeed, correspondenceFeed] =
+  const storedMailPromise = focusPromise.then((focus) =>
+    withTimeout(
+      settle(
+        loadStoredMailForActivities(focus.value.activities),
+        emptyStoredMail,
+        "stored mail",
+      ),
+      4000,
+      emptyStoredMail,
+      "stored mail",
+    ),
+  );
+
+  const [
+    focusFeed,
+    smartDocsFeed,
+    tendersFeed,
+    inboundMailFeed,
+    mailFilingGapsFeed,
+    correspondenceFeed,
+    storedMailFeed,
+    assignableUsersFeed,
+  ] =
     await Promise.all([
     focusPromise,
     withTimeout(
@@ -122,6 +150,13 @@ export default async function Home() {
       "mail filing gaps",
     ),
     correspondencePromise,
+    storedMailPromise,
+    withTimeout(
+      settle(readAssignableStandardBioUsers(), emptyUsers, "colleagues"),
+      4000,
+      emptyUsers,
+      "colleagues",
+    ),
   ]);
   const focus = focusFeed.value;
   const companies = focus.companies;
@@ -135,6 +170,7 @@ export default async function Home() {
     inboundMailFeed.failed ? "inbound mail" : null,
     mailFilingGapsFeed.failed ? "mail filing gaps" : null,
     correspondenceFeed.failed ? "mail" : null,
+    storedMailFeed.failed ? "stored mail" : null,
   ].filter((label): label is string => Boolean(label));
 
   return (
@@ -148,6 +184,8 @@ export default async function Home() {
       inboundMail={inboundMailFeed.value}
       mailFilingGaps={mailFilingGapsFeed.value}
       correspondenceByCompanyId={correspondenceFeed.value}
+      storedMailByActivityId={storedMailFeed.value}
+      assignableUsers={assignableUsersFeed.value}
       loadFailures={loadFailures}
     />
   );
