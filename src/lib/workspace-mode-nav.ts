@@ -1,14 +1,19 @@
 /**
- * Workspace mode navigation — Browse | Create | Import pattern.
- * Single navigation language for mode switching across SmartCRM.
+ * Workspace mode navigation — single language for Overview · Understanding · Work · Ask
+ * (and Browse | Create | Import). Uses the same Attio segment track as Opportunity.
  */
 
-export const WORKSPACE_MODE_NAV = "flex flex-wrap gap-2";
+import {
+  ATTIO_SEGMENT_ITEM,
+  ATTIO_SEGMENT_TRACK,
+} from "@/lib/attio-workspace-surfaces";
+
+export const WORKSPACE_MODE_NAV = ATTIO_SEGMENT_TRACK;
 
 export function workspaceModeNavButtonClass(active: boolean): string {
-  return `border px-3 py-1.5 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-upcycle-orange/20 ${
+  return `${ATTIO_SEGMENT_ITEM} ${
     active
-      ? "border-upcycle-orange bg-upcycle-orange/10 text-upcycle-orange"
-      : "border-carbon-blue/12 text-carbon-blue/60 hover:border-carbon-blue/25 hover:text-carbon-blue"
+      ? "bg-card font-semibold text-carbon-blue shadow-xs"
+      : "text-carbon-blue/70 hover:bg-card/70 hover:text-carbon-blue"
   }`;
 }

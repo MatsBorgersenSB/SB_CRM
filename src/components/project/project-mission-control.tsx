@@ -35,6 +35,10 @@ import type { UnderstandingFieldId } from "@/types/opportunity-understanding";
 import type { UserRole } from "@/types/auth";
 import type { InsightCategory } from "@/types/smartassist-intelligence";
 import {
+  ATTIO_SURFACE,
+  ATTIO_SURFACE_HEADER,
+} from "@/lib/attio-workspace-surfaces";
+import {
   EDITORIAL_BODY_MUTED,
   EDITORIAL_CONTENT,
   EDITORIAL_GAP_SECTION,
@@ -187,34 +191,39 @@ export function ProjectMissionControl({
     : [];
 
   return (
-    <section aria-label="Project mission control" className="flex flex-col">
-      <ProjectMissionControlTabBar
-        active={view}
-        onChange={onViewChange}
-        activityContext={activityContext}
-        companies={companies}
-        pipelines={pipelines}
-        documentCount={actionCounts?.documents}
-      />
+    <section aria-label="Project mission control" className="flex flex-col gap-4">
+      <div className={`${ATTIO_SURFACE} overflow-hidden`}>
+        <div className={ATTIO_SURFACE_HEADER}>
+          <ProjectMissionControlTabBar
+            active={view}
+            onChange={onViewChange}
+            activityContext={activityContext}
+            companies={companies}
+            pipelines={pipelines}
+            documentCount={actionCounts?.documents}
+          />
+        </div>
 
-      <div className="mt-10">
+        <div className="px-4 py-5 sm:px-5">
         {view === "overview" ? (
           developmentBrief ? (
             <div className={`flex flex-col ${EDITORIAL_GAP_SECTION} py-1`}>
-              <OpportunityDealBriefHero
-                brief={developmentBrief}
-                projectName={project.name}
-                projectId={project.id}
-                pillarCounterparties={pillarCounterparties}
-                felEvaluation={felEvaluation}
-                colleagueOptions={colleagueOptions}
-                onAnswerNow={onAnswerNow}
-                onScanFelRadar={
-                  onReadDocuments && onSaveFindings ? () => void handleHeroScan() : undefined
-                }
-                scanningFelRadar={scanningHero}
-                scanNotice={heroScanNotice}
-              />
+              <div id="status" className="scroll-mt-24">
+                <OpportunityDealBriefHero
+                  brief={developmentBrief}
+                  projectName={project.name}
+                  projectId={project.id}
+                  pillarCounterparties={pillarCounterparties}
+                  felEvaluation={felEvaluation}
+                  colleagueOptions={colleagueOptions}
+                  onAnswerNow={onAnswerNow}
+                  onScanFelRadar={
+                    onReadDocuments && onSaveFindings ? () => void handleHeroScan() : undefined
+                  }
+                  scanningFelRadar={scanningHero}
+                  scanNotice={heroScanNotice}
+                />
+              </div>
               {onSaveUnderstandingCapture ? (
                 <div className="flex flex-col gap-3">
                   <QueryPackStrip
@@ -242,7 +251,7 @@ export function ProjectMissionControl({
                 </div>
               ) : null}
               {organizationsOverview ? (
-                <section className="border-t border-carbon-blue/10 pt-8">
+                <section id="organizations" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
                   <p className={`${EDITORIAL_LABEL} mb-1`}>Related organizations</p>
                   <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
                     Host / energy offtaker, feedstock supplier, biochar offtake partner, regulator, and investors.
@@ -251,7 +260,7 @@ export function ProjectMissionControl({
                 </section>
               ) : null}
               {stakeholdersOverview ? (
-                <section className="border-t border-carbon-blue/10 pt-8">
+                <section id="stakeholders" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
                   <p className={`${EDITORIAL_LABEL} mb-1`}>Stakeholders</p>
                   <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
                     Who plays which role, from which organization, and with what responsibility.
@@ -305,92 +314,93 @@ export function ProjectMissionControl({
         ) : null}
 
         {view === "understanding" ? (
-          <div
-            id="findings"
-            className={`${EDITORIAL_CONTENT} flex flex-col gap-10 scroll-mt-24`}
-          >
-            {developmentBrief ? (
-              <OpportunityDealBriefHero
-                brief={developmentBrief}
-                projectName={project.name}
-                projectId={project.id}
-                pillarCounterparties={pillarCounterparties}
-                felEvaluation={felEvaluation}
-                colleagueOptions={colleagueOptions}
-                onAnswerNow={onAnswerNow}
-                onScanFelRadar={
-                  onReadDocuments && onSaveFindings ? () => void handleHeroScan() : undefined
-                }
-                scanningFelRadar={scanningHero}
-                scanNotice={heroScanNotice}
-              />
-            ) : !realityFirst ? (
-              <OpportunityKnowledgeView
-                variant="gaps"
-                criticalGaps={
-                  developmentPipeline
-                    ? [
-                        ...developmentGaps,
-                        ...(discovery?.knowledgeModel.criticalGaps ?? []),
-                      ]
-                    : (discovery?.knowledgeModel.criticalGaps ?? [])
-                }
-                confirmedUnderstanding={[]}
-                onAnswerNow={onAnswerNow}
-              />
-            ) : (
-              <p className={EDITORIAL_BODY_MUTED}>
-                No critical discovery gaps for this operational project. Capture new issues only when
-                evidence appears.
-              </p>
-            )}
-            {developmentPipeline ? (
-              <>
-                <OpportunityUnderstandingCapturePanel
-                  pipeline={developmentPipeline}
-                  linkedWork={linkedWork}
+          <div className={`${EDITORIAL_CONTENT} flex flex-col gap-10`}>
+            <div id="gaps" className="scroll-mt-24">
+              {developmentBrief ? (
+                <OpportunityDealBriefHero
+                  brief={developmentBrief}
+                  projectName={project.name}
+                  projectId={project.id}
                   pillarCounterparties={pillarCounterparties}
-                  onLinkCounterparty={() => {
-                    onViewChange("work");
-                    onActionTabChange("organizations");
-                  }}
-                  focusFieldId={focusFieldId}
-                  onSaveField={onSaveUnderstandingField}
-                  onSaveFindings={onSaveFindings}
-                  onReadDocuments={onReadDocuments}
-                  documentCount={actionCounts?.documents ?? 0}
-                  readOnly={!onSaveUnderstandingField}
+                  felEvaluation={felEvaluation}
+                  colleagueOptions={colleagueOptions}
+                  onAnswerNow={onAnswerNow}
+                  onScanFelRadar={
+                    onReadDocuments && onSaveFindings ? () => void handleHeroScan() : undefined
+                  }
+                  scanningFelRadar={scanningHero}
+                  scanNotice={heroScanNotice}
                 />
-                {onSaveFindings ? (
-                  <AddFindingPanel
-                    targetLabel="this project"
-                    findings={developmentPipeline.understanding?.findings ?? []}
-                    onFindingsChange={onSaveFindings}
-                    documentCount={actionCounts?.documents ?? 0}
+              ) : !realityFirst ? (
+                <OpportunityKnowledgeView
+                  variant="gaps"
+                  criticalGaps={
+                    developmentPipeline
+                      ? [
+                          ...developmentGaps,
+                          ...(discovery?.knowledgeModel.criticalGaps ?? []),
+                        ]
+                      : (discovery?.knowledgeModel.criticalGaps ?? [])
+                  }
+                  confirmedUnderstanding={[]}
+                  onAnswerNow={onAnswerNow}
+                />
+              ) : (
+                <p className={EDITORIAL_BODY_MUTED}>
+                  No critical discovery gaps for this operational project. Capture new issues only when
+                  evidence appears.
+                </p>
+              )}
+            </div>
+            <div id="findings" className="scroll-mt-24 flex flex-col gap-10">
+              {developmentPipeline ? (
+                <>
+                  <OpportunityUnderstandingCapturePanel
+                    pipeline={developmentPipeline}
+                    linkedWork={linkedWork}
+                    pillarCounterparties={pillarCounterparties}
+                    onLinkCounterparty={() => {
+                      onViewChange("work");
+                      onActionTabChange("organizations");
+                    }}
+                    focusFieldId={focusFieldId}
+                    onSaveField={onSaveUnderstandingField}
+                    onSaveFindings={onSaveFindings}
                     onReadDocuments={onReadDocuments}
-                    knownFieldIds={knownDevelopmentFieldIds}
+                    documentCount={actionCounts?.documents ?? 0}
+                    readOnly={!onSaveUnderstandingField}
                   />
-                ) : null}
-              </>
-            ) : discovery ? (
-              <OpportunityKnowledgeView
-                variant="understanding"
-                criticalGaps={[]}
-                confirmedUnderstanding={discovery.knowledgeModel.confirmedUnderstanding}
-              />
-            ) : null}
-            {intelligence.insightCatalog && !realityFirst && !developmentPipeline ? (
-              <ProjectInsightCatalogPanel catalog={intelligence.insightCatalog} />
-            ) : null}
-            {!realityFirst && !developmentPipeline ? (
-              <ProjectObjectivePanel project={project} discovery={discovery} />
-            ) : project.objective.trim() && !developmentPipeline ? (
-              <div>
-                <p className={EDITORIAL_LABEL}>Purpose</p>
-                <p className="mt-2 text-[14px] leading-relaxed text-carbon-blue">{project.objective}</p>
-              </div>
-            ) : null}
-            <div className="border-t border-carbon-blue/10 pt-8">
+                  {onSaveFindings ? (
+                    <AddFindingPanel
+                      targetLabel="this project"
+                      findings={developmentPipeline.understanding?.findings ?? []}
+                      onFindingsChange={onSaveFindings}
+                      documentCount={actionCounts?.documents ?? 0}
+                      onReadDocuments={onReadDocuments}
+                      knownFieldIds={knownDevelopmentFieldIds}
+                    />
+                  ) : null}
+                </>
+              ) : discovery ? (
+                <OpportunityKnowledgeView
+                  variant="understanding"
+                  criticalGaps={[]}
+                  confirmedUnderstanding={discovery.knowledgeModel.confirmedUnderstanding}
+                />
+              ) : null}
+              {intelligence.insightCatalog && !realityFirst && !developmentPipeline ? (
+                <ProjectInsightCatalogPanel catalog={intelligence.insightCatalog} />
+              ) : null}
+              {!realityFirst && !developmentPipeline ? (
+                <ProjectObjectivePanel project={project} discovery={discovery} />
+              ) : project.objective.trim() && !developmentPipeline ? (
+                <div>
+                  <p className={EDITORIAL_LABEL}>Purpose</p>
+                  <p className="mt-2 text-[14px] leading-relaxed text-carbon-blue">{project.objective}</p>
+                </div>
+              ) : null}
+            </div>
+            <div id="risks" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
               <p className={`${EDITORIAL_LABEL} mb-3`}>Risks</p>
               {project.risks.length === 0 ? (
                 <p className={EDITORIAL_BODY_MUTED}>No open risks.</p>
@@ -420,6 +430,7 @@ export function ProjectMissionControl({
             workspace.
           </p>
         ) : null}
+        </div>
       </div>
     </section>
   );
@@ -440,7 +451,7 @@ function OperationalOverviewPanel({
 }) {
   return (
     <div className={`flex flex-col ${EDITORIAL_GAP_SECTION} py-1`}>
-      <div className={EDITORIAL_CONTENT}>
+      <div id="status" className={`${EDITORIAL_CONTENT} scroll-mt-24`}>
         <p className={EDITORIAL_LABEL}>Project stage</p>
         <p className={`mt-2.5 ${EDITORIAL_INSIGHT_PROMINENT}`}>{stageLabel}</p>
         {purpose ? <p className={`mt-2.5 ${EDITORIAL_BODY_MUTED}`}>{purpose}</p> : null}
@@ -453,7 +464,7 @@ function OperationalOverviewPanel({
       ) : null}
 
       {organizationsOverview ? (
-        <section className="border-t border-carbon-blue/10 pt-8">
+        <section id="organizations" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
           <p className={`${EDITORIAL_LABEL} mb-1`}>Related organizations</p>
           <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
             Customer, partner, supplier, and other companies involved.
@@ -463,7 +474,7 @@ function OperationalOverviewPanel({
       ) : null}
 
       {stakeholdersOverview ? (
-        <section className="border-t border-carbon-blue/10 pt-8">
+        <section id="stakeholders" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
           <p className={`${EDITORIAL_LABEL} mb-1`}>Stakeholders</p>
           <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
             User-controlled. Add, edit, or remove — removed stakeholders stay removed.
@@ -504,34 +515,36 @@ function OverviewPanel({
 }) {
   return (
     <div className={`flex flex-col ${EDITORIAL_GAP_SECTION} py-1`}>
-      <MissionInsight
-        label="Why this project exists"
-        answer={objective}
-        detail={objectiveDetail}
-        category={objectiveCategory}
-        confidence={
-          objectiveCategory === "known" ? "high" : objectiveCategory === "assumed" ? "medium" : "low"
-        }
-      />
-      {blocker ? (
+      <div id="status" className="scroll-mt-24 flex flex-col gap-8">
         <MissionInsight
-          label="What is blocking progress"
-          answer={blocker}
-          detail={blockerDetail ?? undefined}
-          category={hasCriticalContext ? "missing_critical" : "known"}
-          confidence={hasCriticalContext ? "high" : "medium"}
+          label="Why this project exists"
+          answer={objective}
+          detail={objectiveDetail}
+          category={objectiveCategory}
+          confidence={
+            objectiveCategory === "known" ? "high" : objectiveCategory === "assumed" ? "medium" : "low"
+          }
         />
-      ) : null}
-      {nextAction ? (
-        <MissionInsight
-          label="What should happen next"
-          answer={nextAction}
-          detail={nextActionWhy}
-          prominent
-          category={hasCriticalContext ? "missing_critical" : "known"}
-          confidence="medium"
-        />
-      ) : null}
+        {blocker ? (
+          <MissionInsight
+            label="What is blocking progress"
+            answer={blocker}
+            detail={blockerDetail ?? undefined}
+            category={hasCriticalContext ? "missing_critical" : "known"}
+            confidence={hasCriticalContext ? "high" : "medium"}
+          />
+        ) : null}
+        {nextAction ? (
+          <MissionInsight
+            label="What should happen next"
+            answer={nextAction}
+            detail={nextActionWhy}
+            prominent
+            category={hasCriticalContext ? "missing_critical" : "known"}
+            confidence="medium"
+          />
+        ) : null}
+      </div>
 
       {insightCatalogOverview ? (
         <section className="border-t border-carbon-blue/10 pt-8">
@@ -554,7 +567,7 @@ function OverviewPanel({
       ) : null}
 
       {organizationsOverview ? (
-        <section className="border-t border-carbon-blue/10 pt-8">
+        <section id="organizations" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
           <p className={`${EDITORIAL_LABEL} mb-1`}>Related organizations</p>
           <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
             Customer, partner, supplier, and other companies involved in delivery.
@@ -564,7 +577,7 @@ function OverviewPanel({
       ) : null}
 
       {stakeholdersOverview ? (
-        <section className="border-t border-carbon-blue/10 pt-8">
+        <section id="stakeholders" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
           <p className={`${EDITORIAL_LABEL} mb-1`}>Stakeholders</p>
           <p className={`${EDITORIAL_BODY_MUTED} mb-4 text-[13px]`}>
             Who plays which role, from which organization, and with what responsibility.

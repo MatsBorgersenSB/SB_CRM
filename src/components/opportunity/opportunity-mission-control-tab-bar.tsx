@@ -1,10 +1,9 @@
 "use client";
 
 import { CreateMenu } from "@/components/layout/create-menu";
-import {
-  ATTIO_SEGMENT_TRACK,
-  attioSegmentItemClass,
-} from "@/lib/attio-workspace-surfaces";
+import { WorkspaceModeNav } from "@/components/ui/workspace-mode-nav";
+import { useUniversalSearchOptional } from "@/context/universal-search-context";
+import { jumpToWorkspaceSection } from "@/lib/workspace-section-jump";
 import type { ActivityWorkspaceContext } from "@/types/activity";
 import type { Company } from "@/types/company";
 import type { PipelineRow } from "@/types/pipeline";
@@ -15,8 +14,29 @@ import {
 } from "@/types/opportunity-mission-control";
 
 /**
- * Attio-style segment control. Create stays to the right on every view — never behind a tab.
+ * Same hover language as Project.
+ * Understanding skips Risks — opportunities have no risk registry.
  */
+const OPPORTUNITY_VIEW_CHILDREN: Partial<
+  Record<OpportunityMissionControlView, { id: string; label: string }[]>
+> = {
+  overview: [
+    { id: "status", label: "Status" },
+    { id: "stakeholders", label: "People" },
+  ],
+  understanding: [
+    { id: "findings", label: "Findings" },
+    { id: "gaps", label: "Gaps" },
+  ],
+  work: [
+    { id: "activities", label: "Tasks" },
+    { id: "emails", label: "Mail" },
+    { id: "documents", label: "Documents" },
+    { id: "meetings", label: "Meetings" },
+  ],
+  ask: [{ id: "open-ask", label: "Open Ask" }],
+};
+
 export function OpportunityMissionControlTabBar({
   active,
   onChange,
@@ -35,6 +55,7 @@ export function OpportunityMissionControlTabBar({
   documentCount?: number;
   mailTo?: string;
 }) {
+  const search = useUniversalSearchOptional();
   const preset: Partial<CreateActivityInput> = {
     Company: activityContext.companyId
       ? { CompanyID: activityContext.companyId }
@@ -49,29 +70,27 @@ export function OpportunityMissionControlTabBar({
 
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <nav
-        aria-label="Mission control"
-        className={`${ATTIO_SEGMENT_TRACK} sm:min-w-0 sm:flex-1`}
-        role="tablist"
-      >
-        {OPPORTUNITY_MISSION_CONTROL_VIEWS.filter(
-          (view) => !hiddenViews?.includes(view.id),
-        ).map((view) => {
-          const selected = view.id === active;
-          return (
-            <button
-              key={view.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => onChange(view.id)}
-              className={attioSegmentItemClass(selected)}
-            >
-              {view.label}
-            </button>
-          );
-        })}
-      </nav>
+      <div className="min-w-0 sm:flex-1">
+        <WorkspaceModeNav
+          ariaLabel="Mission control"
+          items={OPPORTUNITY_MISSION_CONTROL_VIEWS.filter(
+            (view) => !hiddenViews?.includes(view.id),
+          ).map((view) => ({
+            id: view.id,
+            label: view.label,
+            children: OPPORTUNITY_VIEW_CHILDREN[view.id],
+          }))}
+          active={active}
+          onChange={(id) => onChange(id as OpportunityMissionControlView)}
+          onChildSelect={(_parent, childId) => {
+            if (childId === "open-ask") {
+              search?.openSearch({ mode: "ask" });
+              return;
+            }
+            jumpToWorkspaceSection(childId);
+          }}
+        />
+      </div>
       <CreateMenu
         variant="header"
         activityPreset={preset}

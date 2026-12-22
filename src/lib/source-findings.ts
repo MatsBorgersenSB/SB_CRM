@@ -320,14 +320,25 @@ export function applySourceFindingDecision(
   findingId: string,
   claimId: string,
   decision: SourceFindingDecision,
+  /** Disambiguates legacy findings that reused field ids as claim ids. */
+  statement?: string,
 ): SourceFinding[] {
+  const statementKey = statement ? normalizeFindingStatement(statement) : null;
   return (current ?? []).map((finding) => {
     if (finding.id !== findingId) return finding;
+    let applied = false;
+    const claims = finding.claims.map((claim) => {
+      if (applied) return claim;
+      const matches = statementKey
+        ? normalizeFindingStatement(claim.statement) === statementKey
+        : claim.id === claimId;
+      if (!matches) return claim;
+      applied = true;
+      return { ...claim, decision };
+    });
     return {
       ...finding,
-      claims: finding.claims.map((claim) =>
-        claim.id === claimId ? { ...claim, decision } : claim,
-      ),
+      claims: ensureUniqueClaimIds(claims),
     };
   });
 }
@@ -423,16 +434,29 @@ function claim(
   return { id, statement, impact, fieldId, ...(plantScope ? { plantScope } : {}) };
 }
 
+/** Guarantee claim ids are unique within a finding (legacy extracts reused field ids). */
+export function ensureUniqueClaimIds(claims: SourceFindingClaim[]): SourceFindingClaim[] {
+  const seenIds = new Set<string>();
+  return claims.map((row, index) => {
+    let id = row.id.trim() || `claim-${index + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${index + 1}`;
+    }
+    seenIds.add(id);
+    return id === row.id ? row : { ...row, id };
+  });
+}
+
 function uniqueClaims(claims: SourceFindingClaim[]): SourceFindingClaim[] {
-  const seen = new Set<string>();
+  const seenStatements = new Set<string>();
   const next: SourceFindingClaim[] = [];
   for (const row of claims) {
-    const key = row.statement.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const statementKey = row.statement.toLowerCase();
+    if (seenStatements.has(statementKey)) continue;
+    seenStatements.add(statementKey);
     next.push(row);
   }
-  return next.slice(0, 10);
+  return ensureUniqueClaimIds(next).slice(0, 10);
 }
 
 /**
@@ -569,8 +593,9 @@ export function extractSourceFindingPreview(
     );
   }
 
+  // Only when the stronger permit block above did not already fire.
   if (
-    !permitNo &&
+    !claims.some((row) => row.fieldId === "permitting" && row.plantScope !== "our_plant") &&
     /miljøgodkj|environmental approval|tillatelse|utslippstillatelse|permit/i.test(
       text,
     )

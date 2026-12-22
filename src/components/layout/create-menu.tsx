@@ -203,6 +203,48 @@ export function CreateMenu({
   const activityPipelines = pipelinesProp ?? fetchedPipelines;
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const clearHoverTimers = () => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const scheduleOpen = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (open) return;
+    if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+    openTimerRef.current = window.setTimeout(() => {
+      setDocsOpen(false);
+      setOpen(true);
+      openTimerRef.current = null;
+    }, 150);
+  };
+
+  const scheduleClose = (delay = 220) => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      setOpen(false);
+      setDocsOpen(false);
+      closeTimerRef.current = null;
+    }, delay);
+  };
+
+  useEffect(() => () => clearHoverTimers(), []);
 
   useEffect(() => {
     if (!creatingActivity && !creatingMeeting) return;
@@ -360,7 +402,12 @@ export function CreateMenu({
 
   return (
     <>
-      <div ref={rootRef} className={cn("relative", className)}>
+      <div
+        ref={rootRef}
+        className={cn("relative", className)}
+        onMouseEnter={scheduleOpen}
+        onMouseLeave={() => scheduleClose()}
+      >
         <button
           type="button"
           aria-haspopup="menu"
@@ -368,6 +415,7 @@ export function CreateMenu({
           aria-label="Create"
           title="Create company, contact, activity, mail, meeting, or document"
           onClick={() => {
+            clearHoverTimers();
             setDocsOpen(false);
             setOpen((value) => !value);
           }}
@@ -384,6 +432,10 @@ export function CreateMenu({
                 aria-label="Create"
                 style={{ top: box.top, left: box.left, maxHeight: box.maxHeight }}
                 className="fixed z-[80] min-w-[16rem] overflow-y-auto border border-carbon-blue/15 bg-white py-1 shadow-lg"
+                onMouseEnter={() => {
+                  clearHoverTimers();
+                }}
+                onMouseLeave={() => scheduleClose()}
               >
                 {canCreateEntities ? (
                   <>
@@ -391,6 +443,7 @@ export function CreateMenu({
                       type="button"
                       role="menuitem"
                       className={itemClass}
+                      onMouseEnter={() => setDocsOpen(false)}
                       onClick={() => {
                         setOpen(false);
                         router.push("/companies?create=company");
@@ -403,6 +456,7 @@ export function CreateMenu({
                       type="button"
                       role="menuitem"
                       className={itemClass}
+                      onMouseEnter={() => setDocsOpen(false)}
                       onClick={() => {
                         setOpen(false);
                         router.push("/contacts?create=contact");
@@ -416,6 +470,7 @@ export function CreateMenu({
                         type="button"
                         role="menuitem"
                         className={itemClass}
+                        onMouseEnter={() => setDocsOpen(false)}
                         onClick={() => {
                           setOpen(false);
                           onCreateOpportunity();
@@ -432,6 +487,7 @@ export function CreateMenu({
                   type="button"
                   role="menuitem"
                   className={itemClass}
+                  onMouseEnter={() => setDocsOpen(false)}
                   onClick={() => {
                     setOpen(false);
                     setCreatingActivity(true);
@@ -445,6 +501,7 @@ export function CreateMenu({
                     type="button"
                     role="menuitem"
                     className={itemClass}
+                    onMouseEnter={() => setDocsOpen(false)}
                     onClick={() => {
                       setOpen(false);
                       setCreatingMail(true);
@@ -458,6 +515,7 @@ export function CreateMenu({
                   type="button"
                   role="menuitem"
                   className={itemClass}
+                  onMouseEnter={() => setDocsOpen(false)}
                   onClick={() => {
                     setOpen(false);
                     setCreatingMeeting(true);
@@ -470,6 +528,7 @@ export function CreateMenu({
                   type="button"
                   role="menuitem"
                   className={cn(itemClass, "justify-between")}
+                  onMouseEnter={() => setDocsOpen(true)}
                   onClick={() => setDocsOpen((value) => !value)}
                   aria-expanded={docsOpen}
                 >
@@ -480,7 +539,10 @@ export function CreateMenu({
                   <ChevronRight className="size-3.5 text-carbon-blue/40" />
                 </button>
                 {docsOpen ? (
-                  <div className="border-t border-carbon-blue/10 bg-carbon-blue/[0.02] py-1">
+                  <div
+                    className="border-t border-carbon-blue/10 bg-carbon-blue/[0.02] py-1"
+                    onMouseEnter={() => setDocsOpen(true)}
+                  >
                     <button
                       type="button"
                       role="menuitem"

@@ -63,12 +63,15 @@ import {
 import { workspaceDocumentsContextFromProject } from "@/lib/workspace-documents-data";
 
 const PROJECT_SECTION_VIEWS = {
+  status: "overview",
+  organizations: "overview",
+  stakeholders: "overview",
+  findings: "understanding",
+  gaps: "understanding",
+  risks: "understanding",
   activities: "work",
   emails: "work",
   documents: "work",
-  organizations: "work",
-  stakeholders: "work",
-  findings: "understanding",
 } as const satisfies Record<string, ProjectMissionControlView>;
 
 const LEGACY_HASH_TO_ACTION: Record<string, ProjectActionTab> = {
@@ -489,10 +492,10 @@ export function Project360LivingWorkspace({
             onOpenUnderstanding={() => setMissionView("understanding")}
           />
         </section>
-        <section id="organizations" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
+        <section className="border-t border-carbon-blue/10 pt-8">
           {organizationsOverview}
         </section>
-        <section id="stakeholders" className="scroll-mt-24 border-t border-carbon-blue/10 pt-8">
+        <section className="border-t border-carbon-blue/10 pt-8">
           <div className="flex flex-col gap-8">
             {intelligence.stakeholderIntelligence ? (
               <ProjectStakeholderIntelligencePanel
@@ -568,7 +571,7 @@ export function Project360LivingWorkspace({
         shortcut: "T",
         ensureView: "work",
       },
-      { id: "emails", label: "Outlook", shortcut: "O", ensureView: "work" },
+      { id: "emails", label: "Mail", shortcut: "O", ensureView: "work" },
       {
         id: "documents",
         label: "Documents",
@@ -581,14 +584,14 @@ export function Project360LivingWorkspace({
         label: "Organizations",
         count: organizations.length,
         shortcut: "N",
-        ensureView: "work",
+        ensureView: "overview",
       },
       {
         id: "stakeholders",
         label: "People",
         count: stakeholders.length,
         shortcut: "P",
-        ensureView: "work",
+        ensureView: "overview",
       },
       {
         id: "findings",

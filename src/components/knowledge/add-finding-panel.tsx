@@ -234,7 +234,13 @@ export function AddFindingPanel({
   ) => {
     setClaimBusy(claim.id);
     setError(null);
-    const next = applySourceFindingDecision(findings, findingId, claim.id, decision);
+    const next = applySourceFindingDecision(
+      findings,
+      findingId,
+      claim.id,
+      decision,
+      claim.statement,
+    );
     try {
       await onFindingsChange(next);
     } catch (caught) {
@@ -411,8 +417,11 @@ export function AddFindingPanel({
               <ul className="mt-2 space-y-2">
                 {finding.claims
                   .filter((row) => row.decision !== "dismissed")
-                  .map((claim) => (
-                    <li key={claim.id} className="border-t border-carbon-blue/8 pt-2">
+                  .map((claim, claimIndex) => (
+                    <li
+                      key={`${finding.id}-${claim.id}-${claimIndex}`}
+                      className="border-t border-carbon-blue/8 pt-2"
+                    >
                       <p className="text-[13px] leading-snug text-carbon-blue">
                         {claim.statement}
                       </p>

@@ -7,6 +7,7 @@ import type { CommercialViabilityAssessment } from "@/types/commercial-viability
 import type { Company } from "@/types/company";
 import type { PipelineRow } from "@/types/pipeline";
 import { OpportunityDealBriefHero } from "@/components/opportunity/opportunity-deal-brief";
+import { OpportunityKnowledgeView } from "@/components/opportunity/opportunity-knowledge-view";
 import {
   buildDealBrief,
   dealBriefApplies,
@@ -260,6 +261,7 @@ export function OpportunityMissionControl({
         <div className="px-4 py-5 sm:px-5">
         {view === "overview" ? (
           <OverviewPanel
+            statusId="status"
             objective={understanding.clientObjective.statement}
             objectiveConfidence={understanding.clientObjective.confidence}
             objectiveConfidenceReason={understanding.clientObjective.confidenceReason}
@@ -344,38 +346,48 @@ export function OpportunityMissionControl({
         ) : null}
 
         {view === "understanding" ? (
-          <div id="findings" className="flex flex-col gap-10 scroll-mt-24">
-            <OpportunityUnderstandingCapturePanel
-              pipeline={pipeline}
-              focusFieldId={focusFieldId}
-              onSaveField={onSaveUnderstandingField}
-              onSaveFindings={onSaveFindings}
-              onReadDocuments={onReadDocuments}
-              documentCount={Math.max(dealDocuments.length, actionCounts?.documents ?? 0)}
-              readOnly={!onSaveUnderstandingField}
-            />
-            {onSaveFindings ? (
-              <AddFindingPanel
-                targetLabel="this opportunity"
-                findings={pipeline.understanding?.findings ?? []}
-                onFindingsChange={onSaveFindings}
-                documentCount={Math.max(dealDocuments.length, actionCounts?.documents ?? 0)}
-                onReadDocuments={onReadDocuments}
-                knownFieldIds={knownFieldIds}
+          <div className="flex flex-col gap-10">
+            <div id="gaps" className="scroll-mt-24">
+              <OpportunityKnowledgeView
+                variant="gaps"
+                criticalGaps={understanding.knowledgeModel.criticalGaps}
+                confirmedUnderstanding={[]}
+                onAnswerNow={onAnswerNow}
               />
-            ) : null}
-            <details className="group border-t border-slate-200/80 pt-6 dark:border-slate-800">
-              <summary className="cursor-pointer list-none text-[13px] font-semibold text-slate-700 hover:text-slate-900 dark:text-slate-200">
-                Who influences this deal
-              </summary>
-              <div className="mt-4">
-                <InfluenceMatrix
-                  opportunityId={pipeline.id}
-                  role={role}
-                  readOnly={influenceReadOnly}
+            </div>
+            <div id="findings" className="scroll-mt-24 flex flex-col gap-10">
+              <OpportunityUnderstandingCapturePanel
+                pipeline={pipeline}
+                focusFieldId={focusFieldId}
+                onSaveField={onSaveUnderstandingField}
+                onSaveFindings={onSaveFindings}
+                onReadDocuments={onReadDocuments}
+                documentCount={Math.max(dealDocuments.length, actionCounts?.documents ?? 0)}
+                readOnly={!onSaveUnderstandingField}
+              />
+              {onSaveFindings ? (
+                <AddFindingPanel
+                  targetLabel="this opportunity"
+                  findings={pipeline.understanding?.findings ?? []}
+                  onFindingsChange={onSaveFindings}
+                  documentCount={Math.max(dealDocuments.length, actionCounts?.documents ?? 0)}
+                  onReadDocuments={onReadDocuments}
+                  knownFieldIds={knownFieldIds}
                 />
-              </div>
-            </details>
+              ) : null}
+              <details className="group border-t border-slate-200/80 pt-6 dark:border-slate-800">
+                <summary className="cursor-pointer list-none text-[13px] font-semibold text-slate-700 hover:text-slate-900 dark:text-slate-200">
+                  Who influences this deal
+                </summary>
+                <div className="mt-4">
+                  <InfluenceMatrix
+                    opportunityId={pipeline.id}
+                    role={role}
+                    readOnly={influenceReadOnly}
+                  />
+                </div>
+              </details>
+            </div>
           </div>
         ) : null}
 
@@ -462,6 +474,7 @@ export function OpportunityMissionControl({
 }
 
 function OverviewPanel({
+  statusId = "status",
   objective,
   objectiveConfidence,
   objectiveConfidenceReason,
@@ -486,6 +499,7 @@ function OverviewPanel({
   knowledgeReview,
   queryPackSlot,
 }: {
+  statusId?: string;
   brief?: DealBrief | null;
   knowledgeReview?: ReactNode;
   queryPackSlot?: ReactNode;
@@ -520,7 +534,9 @@ function OverviewPanel({
     // FS-005A: verdict + three answers above the fold; tools and evidence below, collapsed.
     return (
       <div className={`flex flex-col ${EDITORIAL_GAP_SECTION} py-1`}>
-        <OpportunityDealBriefHero brief={brief} onAnswerNow={onAnswerNow} />
+        <div id={statusId} className="scroll-mt-24">
+          <OpportunityDealBriefHero brief={brief} onAnswerNow={onAnswerNow} />
+        </div>
 
         {queryPackSlot}
 
@@ -567,53 +583,55 @@ function OverviewPanel({
 
   return (
     <div className={`flex flex-col ${EDITORIAL_GAP_SECTION} py-1`}>
-      <MissionInsight
-        label="What the customer wants"
-        answer={objectiveLabel}
-        detail={objectiveConfidenceReason}
-      />
-
-      {lean ? null : blocker ? (
-        <ExplainabilityBlock
-          title="What is blocking progress"
-          observation={blocker.observation}
-          reasoning={blocker.reasoning}
-          recommendedAction={blocker.recommendedAction}
-          expectedOutcome={blocker.expectedOutcome}
-          footer={
-            blocker.fieldId && onAnswerNow ? (
-              <button
-                type="button"
-                onClick={() => onAnswerNow(blocker.fieldId!)}
-                className="inline-flex rounded-md border border-upcycle-orange/30 bg-upcycle-orange/10 px-3 py-1.5 text-[12px] font-semibold text-upcycle-orange transition-colors hover:bg-upcycle-orange/15"
-              >
-                Answer Now
-              </button>
-            ) : undefined
-          }
+      <div id={statusId} className="scroll-mt-24 flex flex-col gap-8">
+        <MissionInsight
+          label="What the customer wants"
+          answer={objectiveLabel}
+          detail={objectiveConfidenceReason}
         />
-      ) : (
-        <div className="rounded-lg border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-950">
-          <p className={EDITORIAL_LABEL}>What is blocking progress</p>
-          <p className={`mt-2.5 ${EDITORIAL_INSIGHT_STANDARD}`}>
-            Nothing critical is blocking progress right now.
-          </p>
-        </div>
-      )}
 
-      <ExplainabilityBlock
-        title="What should happen next"
-        observation={
-          lean
-            ? "This is a product sale — it needs a quote and an order, not an investigation."
-            : hasCriticalGaps
-              ? "Critical knowledge gaps remain on this opportunity."
-              : "Opportunity understanding is sufficient to advance commercially."
-        }
-        reasoning={nextActionWhy}
-        recommendedAction={nextAction}
-        expectedOutcome={nextActionOutcome}
-      />
+        {lean ? null : blocker ? (
+          <ExplainabilityBlock
+            title="What is blocking progress"
+            observation={blocker.observation}
+            reasoning={blocker.reasoning}
+            recommendedAction={blocker.recommendedAction}
+            expectedOutcome={blocker.expectedOutcome}
+            footer={
+              blocker.fieldId && onAnswerNow ? (
+                <button
+                  type="button"
+                  onClick={() => onAnswerNow(blocker.fieldId!)}
+                  className="inline-flex rounded-md border border-upcycle-orange/30 bg-upcycle-orange/10 px-3 py-1.5 text-[12px] font-semibold text-upcycle-orange transition-colors hover:bg-upcycle-orange/15"
+                >
+                  Answer Now
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="rounded-lg border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-950">
+            <p className={EDITORIAL_LABEL}>What is blocking progress</p>
+            <p className={`mt-2.5 ${EDITORIAL_INSIGHT_STANDARD}`}>
+              Nothing critical is blocking progress right now.
+            </p>
+          </div>
+        )}
+
+        <ExplainabilityBlock
+          title="What should happen next"
+          observation={
+            lean
+              ? "This is a product sale — it needs a quote and an order, not an investigation."
+              : hasCriticalGaps
+                ? "Critical knowledge gaps remain on this opportunity."
+                : "Opportunity understanding is sufficient to advance commercially."
+          }
+          reasoning={nextActionWhy}
+          recommendedAction={nextAction}
+          expectedOutcome={nextActionOutcome}
+        />
+      </div>
 
       {queryPackSlot}
 

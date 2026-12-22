@@ -168,9 +168,16 @@ export function OpportunityUnderstandingCapturePanel({
     findingId: string,
     claimId: string,
     decision: SourceFindingDecision,
+    statement?: string,
   ) => {
     if (!onSaveFindings) return;
-    const next = applySourceFindingDecision(findings, findingId, claimId, decision);
+    const next = applySourceFindingDecision(
+      findings,
+      findingId,
+      claimId,
+      decision,
+      statement,
+    );
     await onSaveFindings(next);
   };
 
@@ -440,6 +447,7 @@ function UnderstandingFieldRow({
     findingId: string,
     claimId: string,
     decision: SourceFindingDecision,
+    statement?: string,
   ) => Promise<void>;
 }) {
   const [copiedBrief, setCopiedBrief] = useState(false);
@@ -798,9 +806,9 @@ function UnderstandingFieldRow({
 
           {confirmedClaims.length > 0 ? (
             <div className="mt-1 flex flex-wrap gap-1.5">
-              {confirmedClaims.map(({ finding, claim }) => (
+              {confirmedClaims.map(({ finding, claim }, index) => (
                 <span
-                  key={`${finding.id}:${claim.id}`}
+                  key={`${finding.id}:${claim.id}:${index}`}
                   className="inline-flex items-center gap-1 rounded border border-emerald-600/25 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-medium text-emerald-800"
                 >
                   Confirmed from {finding.title}
@@ -814,9 +822,11 @@ function UnderstandingFieldRow({
               <p className="text-[11px] font-semibold uppercase tracking-wider text-upcycle-orange">
                 Proposed from documents, pictures &amp; correspondence
               </p>
-              {proposedClaims.map(({ finding, claim }) => (
+              {proposedClaims.map(({ finding, claim }, index) => {
+                const busyKey = `${finding.id}:${claim.id}:${index}`;
+                return (
                 <div
-                  key={`${finding.id}:${claim.id}`}
+                  key={busyKey}
                   className="flex flex-wrap items-start justify-between gap-2 border-t border-upcycle-orange/15 pt-1.5 first:border-t-0 first:pt-0"
                 >
                   <div className="min-w-0 flex-1">
@@ -831,11 +841,16 @@ function UnderstandingFieldRow({
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={claimBusy === claim.id}
+                        disabled={claimBusy === busyKey}
                         onClick={async () => {
-                          setClaimBusy(claim.id);
+                          setClaimBusy(busyKey);
                           try {
-                            await onDecideClaim(finding.id, claim.id, "confirmed");
+                            await onDecideClaim(
+                              finding.id,
+                              claim.id,
+                              "confirmed",
+                              claim.statement,
+                            );
                           } finally {
                             setClaimBusy(null);
                           }
@@ -846,11 +861,16 @@ function UnderstandingFieldRow({
                       </button>
                       <button
                         type="button"
-                        disabled={claimBusy === claim.id}
+                        disabled={claimBusy === busyKey}
                         onClick={async () => {
-                          setClaimBusy(claim.id);
+                          setClaimBusy(busyKey);
                           try {
-                            await onDecideClaim(finding.id, claim.id, "dismissed");
+                            await onDecideClaim(
+                              finding.id,
+                              claim.id,
+                              "dismissed",
+                              claim.statement,
+                            );
                           } finally {
                             setClaimBusy(null);
                           }
@@ -862,7 +882,8 @@ function UnderstandingFieldRow({
                     </div>
                   ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : null}
         </div>

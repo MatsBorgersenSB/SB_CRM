@@ -49,12 +49,14 @@ import { resolveSalesMotion } from "@/lib/sales-motion";
 import type { QueryPackRosterCompany } from "@/components/opportunity/query-pack-panel";
 
 const OPPORTUNITY_SECTION_VIEWS = {
+  status: "overview",
+  stakeholders: "overview",
+  findings: "understanding",
+  gaps: "understanding",
   activities: "work",
   emails: "work",
   meetings: "work",
   documents: "work",
-  stakeholders: "overview",
-  findings: "understanding",
 } as const satisfies Record<string, OpportunityMissionControlView>;
 
 const LEGACY_HASH_TO_ACTION: Record<string, OpportunityActionTab> = {
@@ -467,7 +469,7 @@ export function Deal360LivingWorkspace({
         shortcut: "P",
         ensureView: "overview",
       },
-      { id: "emails", label: "Outlook", shortcut: "O", ensureView: "work" },
+      { id: "emails", label: "Mail", shortcut: "O", ensureView: "work" },
       { id: "meetings", label: "Meetings", shortcut: "M", ensureView: "work" },
       {
         id: "documents",
