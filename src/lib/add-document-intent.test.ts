@@ -23,10 +23,11 @@ describe("documentsUrlForPath", () => {
     );
   });
 
-  it("returns null when no record is open", () => {
-    assert.equal(documentsUrlForPath("/"), null);
-    assert.equal(documentsUrlForPath("/companies"), null);
-    assert.equal(documentsUrlForPath("/knowledge"), null);
+  it("opens the documents library when no record is open", () => {
+    assert.equal(documentsUrlForPath("/"), "/documents");
+    assert.equal(documentsUrlForPath("/companies"), "/documents");
+    assert.equal(documentsUrlForPath("/knowledge"), "/documents");
+    assert.equal(documentsUrlForPath("/documents"), "/documents");
   });
 });
 

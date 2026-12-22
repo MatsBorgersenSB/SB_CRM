@@ -43,7 +43,7 @@ export function IntelligenceCenterSupportingMetrics({
             Companies
           </Link>
           {" · "}
-          <Link href="/knowledge" className="hover:text-upcycle-orange">
+          <Link href="/documents" className="hover:text-upcycle-orange">
             SmartDocs
           </Link>
         </p>
@@ -63,7 +63,7 @@ export function IntelligenceCenterSupportingMetrics({
           Companies
         </Link>
         {" · "}
-        <Link href="/knowledge" className="text-carbon-blue/50 hover:text-upcycle-orange">
+        <Link href="/documents" className="text-carbon-blue/50 hover:text-upcycle-orange">
           SmartDocs
         </Link>
       </p>

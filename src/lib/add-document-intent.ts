@@ -40,8 +40,7 @@ export function goAddDocument(
   navigate: (url: string) => void,
 ): "needs-company" | "done" {
   markDocumentIntent(intent);
-  const target = documentsUrlForPath(pathname);
-  if (!target) return "needs-company";
+  const target = documentsUrlForPath(pathname) ?? "/documents";
   const [path = "", hash] = target.split("#");
   if (hash && path === window.location.pathname) {
     history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
@@ -54,12 +53,15 @@ export function goAddDocument(
   return "done";
 }
 
-/** Documents URL for the record in `pathname`, or null when no record is open. */
+/** Documents URL for the record in `pathname`, the library, or null when unknown. */
 export function documentsUrlForPath(pathname: string): string | null {
+  if (pathname === "/documents" || pathname.startsWith("/documents?")) {
+    return "/documents";
+  }
   const match = /^\/(companies|contacts|opportunities|deals|projects)\/([^/?#]+)/.exec(
     pathname,
   );
-  if (!match) return null;
+  if (!match) return "/documents";
   const [, kind, id] = match;
   const base = `/${kind}/${id}`;
   if (kind === "opportunities" || kind === "deals" || kind === "projects") {

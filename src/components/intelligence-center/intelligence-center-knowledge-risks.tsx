@@ -24,7 +24,7 @@ export function IntelligenceCenterKnowledgeRisks({
         title="Knowledge"
         description={`${overview.knowledgeAtRiskCount} assets at risk`}
         count={smartDocs.knowledgeAtRisk.length}
-        href="/knowledge"
+        href="/documents"
         emptyMessage="No knowledge assets at risk."
         accent="risk"
       >

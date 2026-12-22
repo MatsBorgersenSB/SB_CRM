@@ -6,6 +6,7 @@ import {
   Building2,
   CalendarDays,
   ChevronRight,
+  BookOpen,
   FileText,
   Camera,
   FolderKanban,
@@ -102,13 +103,21 @@ const navItems: NavItem[] = [
     section: "work",
   },
   {
-    label: "Knowledge",
-    href: "/knowledge",
+    label: "Documents",
+    href: "/documents",
     icon: FileText,
     match: (p) =>
-      p.startsWith("/knowledge") ||
-      p.startsWith("/smartdocs") ||
-      p.startsWith("/documents"),
+      p === "/documents" ||
+      p.startsWith("/documents/") ||
+      p.startsWith("/document-sets") ||
+      p.startsWith("/smartdocs"),
+    section: "work",
+  },
+  {
+    label: "Knowledge",
+    href: "/knowledge",
+    icon: BookOpen,
+    match: (p) => p.startsWith("/knowledge"),
     section: "work",
   },
   {

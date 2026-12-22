@@ -158,7 +158,7 @@ const NL_FILTER_RULES: NlFilterRule[] = [
   {
     patterns: ["document gaps", "missing documents", "knowledge gaps", "smartdocs risk"],
     workspace: "smartdocs",
-    path: "/knowledge",
+    path: "/documents",
     filters: { risk: "at_risk" },
     summary: "Filtering SmartDocs knowledge gaps.",
   },

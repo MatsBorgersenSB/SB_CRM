@@ -255,7 +255,8 @@ export function canAccessRoute(role: UserRole, href: string): boolean {
       href === "/deals" ||
       href === "/opportunities" ||
       href === "/projects" ||
-      href === "/knowledge"
+      href === "/knowledge" ||
+      href === "/documents"
     );
   }
 

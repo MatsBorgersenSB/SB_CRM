@@ -205,7 +205,7 @@ export function documentLocationReturnHref(
   if (fallback?.companyId) {
     return company360Href(fallback.companyId, "documents");
   }
-  return "/knowledge";
+  return "/documents";
 }
 
 export type DocumentLocationTrail = {
